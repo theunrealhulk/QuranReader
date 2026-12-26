@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/RootNavigator';
 import { AppButton } from '../components/AppButton';
+import { QiblaCompass } from '../components/QiblaCompass';
 import { FIXED_LAYOUT_STYLE } from '../theme/layout';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Home'>;
@@ -15,6 +16,8 @@ export function HomeScreen({ navigation }: Props) {
       <View style={styles.decorBottom} />
 
       <View style={styles.content}>
+        <QiblaCompass />
+
         <View style={styles.logo}>
           <Text style={styles.logoGlyph}>ق</Text>
         </View>
@@ -67,8 +70,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 32,
-    paddingVertical: 30,
-    gap: 24,
+    paddingVertical: 20,
+    gap: 18,
   },
   logo: {
     width: 96,
