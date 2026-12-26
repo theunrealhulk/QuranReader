@@ -16,7 +16,13 @@
       }
     },
     "plugins": [
-      "expo-font"
+      "expo-font",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "يحتاج التطبيق إلى موقعك لتحديد اتجاه القبلة."
+        }
+      ]
     ]
   }
 }
