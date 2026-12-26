@@ -37,13 +37,27 @@ function clampInt(value: unknown, min: number, max: number, fallback: number) {
     : fallback;
 }
 
+// Font keys saved before the fonts became file-name based.
+const LEGACY_FONT_KEYS: Record<string, QuranFontKey> = {
+  abdomaster: 'AbdomasterDemibold',
+  adobe_naskh: 'AdobeNaskhMedium',
+  advertising_bold: 'AdvertisingboldRegular',
+  adwa_assalaf: 'AdwaAssalafBold',
+  amiri_quran: 'AmiriQuran',
+  othmani: 'Othmani',
+  kfgqpc_uthmanic: 'KFGQPCUthmanic',
+};
+
+function sanitizeFontKey(value: unknown): QuranFontKey {
+  if (typeof value !== 'string') return defaultState.quranFontKey;
+  const key = LEGACY_FONT_KEYS[value] ?? value;
+  return key in quranFontMap ? (key as QuranFontKey) : defaultState.quranFontKey;
+}
+
 function sanitize(raw: Partial<ReaderState>): ReaderState {
   const modes: ReaderMode[] = ['surah', 'juz', 'hizb', 'thomn'];
   return {
-    quranFontKey:
-      typeof raw.quranFontKey === 'string' && raw.quranFontKey in quranFontMap
-        ? (raw.quranFontKey as QuranFontKey)
-        : defaultState.quranFontKey,
+    quranFontKey: sanitizeFontKey(raw.quranFontKey),
     mode: raw.mode && modes.includes(raw.mode) ? raw.mode : defaultState.mode,
     surah: typeof raw.surah === 'string' && raw.surah.length > 0 ? raw.surah : defaultState.surah,
     juz: clampInt(raw.juz, 1, 30, defaultState.juz),

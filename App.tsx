@@ -6,6 +6,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useFonts, Cairo_400Regular, Cairo_500Medium, Cairo_600SemiBold, Cairo_700Bold } from '@expo-google-fonts/cairo';
 import { RootNavigator } from './src/navigation/RootNavigator';
 import { SettingsProvider } from './src/theme/settings';
+import { ttfFonts } from './src/theme/ttfFonts';
 
 // Opt out of system-driven RTL so navigation and native views keep the same
 // LTR layout on every device language. Native takes effect on next app reload;
@@ -28,13 +29,7 @@ export default function App() {
     Cairo_500Medium,
     Cairo_600SemiBold,
     Cairo_700Bold,
-    AbdoMaster: require('./ttf/abdomaster-demibold__.ttf'),
-    AdobeNaskh: require('./ttf/adobe_naskh_medium.ttf'),
-    AdvertisingBold: require('./ttf/advertisingbold_regular.ttf'),
-    AdwaAssalaf: require('./ttf/adwa-assalaf_bold.ttf'),
-    AmiriQuran: require('./ttf/4_5805562707671255223.ttf'),
-    Othmani: require('./ttf/Othmani.ttf'),
-    KFGQPCUthmanic: require('./ttf/ARAB FONTS.ttf'),
+    ...ttfFonts,
   });
 
   return (
