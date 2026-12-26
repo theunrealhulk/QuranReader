@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { quranFontMap, QuranFontKey } from './fonts';
 
-export type ReaderMode = 'surah' | 'juz' | 'hizb' | 'thomn';
+export type ReaderMode = 'surah' | 'hizb' | 'robo' | 'thomn';
 
 export type ReaderState = {
   quranFontKey: QuranFontKey;
@@ -10,6 +10,7 @@ export type ReaderState = {
   surah: string;
   juz: number;
   hizb: number;
+  roboPos: number;
   thomnPos: number;
   fontSize: number;
   scrollOffset: number;
@@ -19,13 +20,14 @@ const STORAGE_KEY = 'quran-reader-state-v1';
 export const MIN_FONT = 18;
 export const MAX_FONT = 52;
 
-// Matches verse 1:1 (Al-Fatiha, juz 1, hizb 1, thomn 1)
+// Matches verse 1:1 (Al-Fatiha, juz 1, hizb 1, robo 1, thomn 1)
 const defaultState: ReaderState = {
   quranFontKey: 'cairo',
   mode: 'surah',
   surah: 'الفاتحة',
   juz: 1,
   hizb: 1,
+  roboPos: 1,
   thomnPos: 1,
   fontSize: 24,
   scrollOffset: 0,
@@ -55,13 +57,16 @@ function sanitizeFontKey(value: unknown): QuranFontKey {
 }
 
 function sanitize(raw: Partial<ReaderState>): ReaderState {
-  const modes: ReaderMode[] = ['surah', 'juz', 'hizb', 'thomn'];
+  const modes: ReaderMode[] = ['surah', 'hizb', 'robo', 'thomn'];
+  // The old juz mode has no button now, so open the reader on the hizb instead.
+  const rawMode = raw.mode === ('juz' as ReaderMode) ? 'hizb' : raw.mode;
   return {
     quranFontKey: sanitizeFontKey(raw.quranFontKey),
-    mode: raw.mode && modes.includes(raw.mode) ? raw.mode : defaultState.mode,
+    mode: rawMode && modes.includes(rawMode) ? rawMode : defaultState.mode,
     surah: typeof raw.surah === 'string' && raw.surah.length > 0 ? raw.surah : defaultState.surah,
     juz: clampInt(raw.juz, 1, 30, defaultState.juz),
     hizb: clampInt(raw.hizb, 1, 60, defaultState.hizb),
+    roboPos: clampInt(raw.roboPos, 1, 4, defaultState.roboPos),
     thomnPos: clampInt(raw.thomnPos, 1, 8, defaultState.thomnPos),
     fontSize: clampInt(raw.fontSize, MIN_FONT, MAX_FONT, defaultState.fontSize),
     scrollOffset:
@@ -74,7 +79,9 @@ function sanitize(raw: Partial<ReaderState>): ReaderState {
 type SettingsContextValue = ReaderState & {
   hydrated: boolean;
   setQuranFontKey: (key: QuranFontKey) => void;
-  setReaderSelection: (selection: Partial<Pick<ReaderState, 'mode' | 'surah' | 'juz' | 'hizb' | 'thomnPos'>>) => void;
+  setReaderSelection: (
+    selection: Partial<Pick<ReaderState, 'mode' | 'surah' | 'juz' | 'hizb' | 'roboPos' | 'thomnPos'>>,
+  ) => void;
   setFontSize: (size: number) => void;
   setScrollOffset: (offset: number) => void;
 };

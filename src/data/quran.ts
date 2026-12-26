@@ -54,8 +54,63 @@ export const juzItems: RangeItem[] = data.juz;
 export const hizbItems: RangeItem[] = data.hizb;
 export const thomnItems: RangeItem[] = data.thomn; // all 480
 
+const ROBO_NAMES = ['الربع الأول', 'الربع الثاني', 'الربع الثالث', 'الربع الرابع'];
+
+const sameVerse = (a?: RangeItem['start'], b?: RangeItem['start']) =>
+  !!a && !!b && a.sura === b.sura && a.aya === b.aya;
+
+/** Joins consecutive range texts. Drops a boundary verse if two ranges share it. */
+function joinRangeTexts(items: RangeItem[]): string {
+  const lines: string[] = [];
+  let prevEnd: RangeItem['end'];
+  for (const item of items) {
+    const itemLines = item.text.split('\n');
+    if (sameVerse(prevEnd, item.start)) itemLines.shift();
+    lines.push(...itemLines);
+    prevEnd = item.end;
+  }
+  return lines.join('\n');
+}
+
+// A robo (rub') is a quarter of a hizb, so it is two thomn. There are 4 per hizb.
+function buildRoboItems(): RangeItem[] {
+  const items: RangeItem[] = [];
+  for (let h = 1; h <= 60; h++) {
+    const hizbThomns = thomnItems
+      .filter((t) => t.hizb === h)
+      .sort((a, b) => (a.posInHizb || 0) - (b.posInHizb || 0));
+    for (let roboPos = 1; roboPos <= 4; roboPos++) {
+      const pair = hizbThomns.filter(
+        (t) => t.posInHizb === roboPos * 2 - 1 || t.posInHizb === roboPos * 2,
+      );
+      if (pair.length === 0) continue;
+      items.push({
+        id: (h - 1) * 4 + roboPos,
+        label: String(roboPos),
+        hizb: h,
+        posInHizb: roboPos,
+        nameAr: ROBO_NAMES[roboPos - 1],
+        juz: pair[0].juz,
+        start: pair[0].start,
+        end: pair[pair.length - 1].end,
+        preview: pair[0].preview,
+        text: joinRangeTexts(pair),
+      });
+    }
+  }
+  return items;
+}
+
+export const roboItems: RangeItem[] = buildRoboItems(); // all 240
+
 export const juzOptions = juzItems.map((j) => String(j.id));
 export const hizbOptions = hizbItems.map((h) => String(h.id));
+
+export function getRobosForHizb(hizbNumber: number): RangeItem[] {
+  return roboItems
+    .filter((r) => r.hizb === hizbNumber)
+    .sort((a, b) => (a.posInHizb || 0) - (b.posInHizb || 0));
+}
 
 export function getThomnsForHizb(hizbNumber: number): RangeItem[] {
   return thomnItems.filter((t) => t.hizb === hizbNumber).sort((a, b) => (a.posInHizb || 0) - (b.posInHizb || 0));
@@ -85,15 +140,17 @@ function findRangeContaining(items: RangeItem[], sura: number, aya: number): Ran
   });
 }
 
-/** Returns the synchronized juz / hizb / thomn position / surah for a given verse. */
+/** Returns the synchronized juz / hizb / robo / thomn position / surah for a given verse. */
 export function syncSelectionForVerse(sura: number, aya: number) {
   const juzMatch = findRangeContaining(juzItems, sura, aya);
   const hizbMatch = findRangeContaining(hizbItems, sura, aya);
   const thomnMatch = findRangeContaining(thomnItems, sura, aya);
+  const thomnPos = thomnMatch?.posInHizb ?? 1;
   return {
     juz: juzMatch?.id ?? 1,
     hizb: hizbMatch?.id ?? 1,
-    thomnPos: thomnMatch?.posInHizb ?? 1,
+    roboPos: Math.ceil(thomnPos / 2),
+    thomnPos,
     surah: getSurahNameByNumber(sura),
   };
 }
@@ -120,7 +177,7 @@ export function getSurahSegments(surah: string): TextSegment[] {
   }];
 }
 
-/** Splits a juz / hizb / thomn text into per-surah segments with basmala flags. */
+/** Splits a juz / hizb / robo / thomn text into per-surah segments with basmala flags. */
 export function getRangeSegments(item: RangeItem): TextSegment[] {
   if (!item.start || !item.end) return [];
   const verses = item.text.split('\n');
