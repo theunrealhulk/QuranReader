@@ -1,0 +1,22 @@
+{
+  "expo": {
+    "name": "Quran Reader",
+    "slug": "quran-reader",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "backgroundColor": "#F6FAF7",
+    "assetBundlePatterns": ["**/*"],
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#F6FAF7"
+      }
+    },
+    "plugins": [
+      "expo-font"
+    ]
+  }
+}

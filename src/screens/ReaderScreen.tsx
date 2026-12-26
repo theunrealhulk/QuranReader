@@ -1,0 +1,587 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  View,
+  Text,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  NativeSyntheticEvent,
+  NativeTouchEvent,
+  Modal,
+  FlatList,
+  type ScrollViewInstance,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { RootStackParamList } from '../navigation/RootNavigator';
+import { BackButton, headerStyles } from '../components/BackButton';
+import {
+  BASMALAH,
+  surahs,
+  juzItems,
+  hizbItems,
+  getSurahContent,
+  getSurahSegments,
+  getRangeSegments,
+  getThomnsForHizb,
+  syncSelectionForVerse,
+  syncSelectionForRange,
+  syncSelectionForSurah,
+  type RangeItem,
+  type TextSegment,
+} from '../data/quran';
+import { MAX_FONT, MIN_FONT, useSettings, type ReaderMode } from '../theme/settings';
+import { quranFontMap } from '../theme/fonts';
+import { FIXED_LAYOUT_STYLE } from '../theme/layout';
+
+type Props = NativeStackScreenProps<RootStackParamList, 'Reader'>;
+
+function getPinchDistance(touches: NativeTouchEvent['touches']) {
+  if (!touches || touches.length < 2) return null;
+  const [a, b] = [touches[0], touches[1]];
+  const dx = a.pageX - b.pageX;
+  const dy = a.pageY - b.pageY;
+  return Math.sqrt(dx * dx + dy * dy);
+}
+
+type PickerKind = 'surah' | 'juz' | 'hizb' | 'thomn' | null;
+
+export function ReaderScreen({ navigation }: Props) {
+  const {
+    surah,
+    thomnPos,
+    hizb,
+    juz,
+    mode,
+    fontSize,
+    scrollOffset,
+    hydrated,
+    quranFontKey,
+    setReaderSelection,
+    setFontSize,
+    setScrollOffset,
+  } = useSettings();
+  const [scrollEnabled, setScrollEnabled] = useState(true);
+  const [picker, setPicker] = useState<PickerKind>(null);
+  const quranFontFamily = quranFontMap[quranFontKey];
+
+  const initialDistanceRef = useRef<number | null>(null);
+  const initialFontSizeRef = useRef(fontSize);
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const scrollOffsetRef = useRef(scrollOffset);
+  const restoredRef = useRef(false);
+  const pendingRestoreYRef = useRef<number | null>(null);
+
+  const commitScroll = () => setScrollOffset(scrollOffsetRef.current);
+
+  // Restore the saved reading position once persisted state has loaded.
+  useEffect(() => {
+    if (hydrated && !restoredRef.current) {
+      restoredRef.current = true;
+      if (scrollOffset > 0) {
+        scrollOffsetRef.current = scrollOffset;
+        pendingRestoreYRef.current = scrollOffset;
+        requestAnimationFrame(() => scrollRef.current?.scrollTo({ y: scrollOffset, animated: false }));
+      }
+    }
+  }, [hydrated, scrollOffset]);
+
+  const handleContentSizeChange = () => {
+    if (pendingRestoreYRef.current !== null) {
+      const y = pendingRestoreYRef.current;
+      pendingRestoreYRef.current = null;
+      scrollRef.current?.scrollTo({ y, animated: false });
+    }
+  };
+
+  // Save position when leaving the screen.
+  useEffect(() => () => commitScroll(), []);
+
+  const hizbThomns = useMemo(() => getThomnsForHizb(hizb), [hizb]);
+  const selectedThomn = useMemo(
+    () => hizbThomns.find((t) => t.posInHizb === thomnPos) || hizbThomns[0],
+    [hizbThomns, thomnPos],
+  );
+
+  const resetScroll = () => {
+    scrollOffsetRef.current = 0;
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+    setScrollOffset(0);
+  };
+
+  const applySync = (sync: ReturnType<typeof syncSelectionForVerse>, selectedMode: ReaderMode) => {
+    setReaderSelection({ ...sync, mode: selectedMode });
+    resetScroll();
+  };
+
+  const segments = useMemo<TextSegment[]>(() => {
+    if (mode === 'juz') {
+      const item = juzItems.find((x) => x.id === juz);
+      return item ? getRangeSegments(item) : [];
+    }
+    if (mode === 'hizb') {
+      const item = hizbItems.find((x) => x.id === hizb);
+      return item ? getRangeSegments(item) : [];
+    }
+    if (mode === 'thomn') {
+      return selectedThomn ? getRangeSegments(selectedThomn) : [];
+    }
+    return getSurahContent(surah).segments;
+  }, [mode, surah, juz, hizb, selectedThomn]);
+
+  const handleTouchStart = (e: NativeSyntheticEvent<NativeTouchEvent>) => {
+    const distance = getPinchDistance(e.nativeEvent.touches);
+    if (distance) {
+      initialDistanceRef.current = distance;
+      initialFontSizeRef.current = fontSize;
+      setScrollEnabled(false);
+    }
+  };
+
+  const handleTouchMove = (e: NativeSyntheticEvent<NativeTouchEvent>) => {
+    const distance = getPinchDistance(e.nativeEvent.touches);
+    if (distance && initialDistanceRef.current) {
+      const scale = distance / initialDistanceRef.current;
+      const next = Math.min(MAX_FONT, Math.max(MIN_FONT, Math.round(initialFontSizeRef.current * scale)));
+      setFontSize(next);
+    }
+  };
+
+  const handleTouchEnd = (e: NativeSyntheticEvent<NativeTouchEvent>) => {
+    if (!e.nativeEvent.touches || e.nativeEvent.touches.length < 2) {
+      initialDistanceRef.current = null;
+      setScrollEnabled(true);
+    }
+  };
+
+  const onSelectSurah = (name: string) => {
+    applySync(syncSelectionForSurah(name), 'surah');
+    setPicker(null);
+  };
+
+  const onSelectRange = (item: RangeItem, selectedMode: Exclude<ReaderMode, 'surah'>) => {
+    applySync(syncSelectionForRange(item), selectedMode);
+    setPicker(null);
+  };
+
+  const renderPicker = () => {
+    if (!picker) return null;
+
+    return (
+      <Modal visible transparent animationType="fade" onRequestClose={() => setPicker(null)}>
+        <View style={styles.modalRoot}>
+          <Pressable style={styles.modalBackdrop} onPress={() => setPicker(null)} />
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Pressable onPress={() => setPicker(null)} style={styles.closeBtn}>
+                <Text style={styles.closeBtnText}>إغلاق</Text>
+              </Pressable>
+              <Text style={styles.modalTitle}>
+                {picker === 'surah'
+                  ? 'اختر السورة'
+                  : picker === 'juz'
+                    ? 'اختر الجزء'
+                    : picker === 'hizb'
+                      ? 'اختر الحزب'
+                      : `اختر الثمن (الحزب ${hizb})`}
+              </Text>
+            </View>
+
+            {picker === 'surah' ? (
+              <FlatList
+                data={surahs}
+                keyExtractor={(item) => item}
+                style={styles.list}
+                contentContainerStyle={{ paddingBottom: 12 }}
+                initialNumToRender={30}
+                renderItem={({ item, index }) => {
+                  const selected = item === surah;
+                  return (
+                    <Pressable
+                      style={[styles.surahRow, selected && styles.surahRowActive]}
+                      onPress={() => onSelectSurah(item)}
+                    >
+                      <Text style={styles.surahIndex}>{index + 1}</Text>
+                      <Text style={[styles.surahRowText, selected && styles.surahRowTextActive]}>{item}</Text>
+                    </Pressable>
+                  );
+                }}
+              />
+            ) : (
+              (() => {
+                const isThomn = picker === 'thomn';
+                const items: RangeItem[] = picker === 'juz' ? juzItems : picker === 'hizb' ? hizbItems : hizbThomns;
+                return (
+                  <FlatList
+                    data={items}
+                    keyExtractor={(item) => String(isThomn ? `${item.hizb}-${item.posInHizb}` : item.id)}
+                    style={styles.list}
+                    contentContainerStyle={{ paddingBottom: 12 }}
+                    initialNumToRender={20}
+                    renderItem={({ item }) => {
+                      const selected = isThomn
+                        ? item.posInHizb === thomnPos && item.hizb === hizb
+                        : picker === 'juz'
+                          ? item.id === juz
+                          : item.id === hizb;
+                      const label =
+                        picker === 'juz'
+                          ? `الجزء ${item.id}`
+                          : picker === 'hizb'
+                            ? `الحزب ${item.id}`
+                            : `الثمن ${item.posInHizb}${item.nameAr ? ` - ${item.nameAr}` : ''}`;
+                      return (
+                        <Pressable
+                          style={[styles.partRow, selected && styles.partRowActive]}
+                          onPress={() => onSelectRange(item, isThomn ? 'thomn' : (picker as 'juz' | 'hizb'))}
+                        >
+                          <Text style={[styles.partRowTitle, selected && styles.partRowTitleActive]}>{label}</Text>
+                          <Text style={styles.partRowPreview} numberOfLines={2}>
+                            {item.preview}
+                          </Text>
+                          {item.start && item.end ? (
+                            <Text style={styles.rangeMeta} numberOfLines={1}>
+                              من {item.start.sura}:{item.start.aya} إلى {item.end.sura}:{item.end.aya}
+                            </Text>
+                          ) : null}
+                        </Pressable>
+                      );
+                    }}
+                  />
+                );
+              })()
+            )}
+          </View>
+        </View>
+      </Modal>
+    );
+  };
+
+  return (
+    <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
+      {/* Header: back button + 4 selector buttons in one row, all sharing one style (RTL order) */}
+      <View style={headerStyles.bar}>
+        <Pressable
+          style={[styles.headerBtn, mode === 'juz' && styles.headerBtnActive]}
+          onPress={() => setPicker('juz')}
+        >
+          <Text style={[styles.selectorLabel, mode === 'juz' && styles.selectorLabelActive]}>الجزء</Text>
+          <Text style={[styles.selectorValue, mode === 'juz' && styles.selectorValueActive]} numberOfLines={1}>
+            {juz}
+          </Text>
+        </Pressable>
+        <Pressable
+          style={[styles.headerBtn, mode === 'hizb' && styles.headerBtnActive]}
+          onPress={() => setPicker('hizb')}
+        >
+          <Text style={[styles.selectorLabel, mode === 'hizb' && styles.selectorLabelActive]}>الحزب</Text>
+          <Text style={[styles.selectorValue, mode === 'hizb' && styles.selectorValueActive]} numberOfLines={1}>
+            {hizb}
+          </Text>
+        </Pressable>
+        <Pressable
+          style={[styles.headerBtn, mode === 'thomn' && styles.headerBtnActive]}
+          onPress={() => setPicker('thomn')}
+        >
+          <Text style={[styles.selectorLabel, mode === 'thomn' && styles.selectorLabelActive]}>الثمن</Text>
+          <Text style={[styles.selectorValue, mode === 'thomn' && styles.selectorValueActive]} numberOfLines={1}>
+            {thomnPos}
+          </Text>
+        </Pressable>
+        <Pressable
+          style={[styles.headerBtn, mode === 'surah' && styles.headerBtnActive]}
+          onPress={() => setPicker('surah')}
+        >
+          <Text style={[styles.selectorLabel, mode === 'surah' && styles.selectorLabelActive]}>سورة</Text>
+          <Text style={[styles.selectorValue, mode === 'surah' && styles.selectorValueActive]} numberOfLines={1}>
+            {surah}
+          </Text>
+        </Pressable>
+        <BackButton onPress={() => navigation.goBack()} />
+      </View>
+
+      <ScrollView
+        ref={scrollRef}
+        style={styles.scroll}
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+        scrollEnabled={scrollEnabled}
+        onContentSizeChange={handleContentSizeChange}
+        onScroll={(e) => {
+          scrollOffsetRef.current = e.nativeEvent.contentOffset.y;
+        }}
+        onScrollEndDrag={commitScroll}
+        onMomentumScrollEnd={commitScroll}
+      >
+        <View
+          style={styles.textCard}
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={handleTouchEnd}
+          onTouchCancel={handleTouchEnd}
+        >
+          <Text style={styles.zoomHint}>قرّب إصبعين للتكبير / التصغير</Text>
+          {segments.map((seg, index) => (
+            <View key={`${seg.surahNumber}-${seg.firstAya}-${index}`} style={styles.segment}>
+              {index > 0 ? <View style={styles.separator} /> : null}
+              {index > 0 ? (
+                <Text
+                  style={[
+                    styles.segmentSurahTitle,
+                    {
+                      fontSize,
+                      lineHeight: Math.round(fontSize * 2),
+                      fontFamily: quranFontFamily,
+                    },
+                  ]}
+                >
+                  سُورَةُ {seg.surahName}
+                </Text>
+              ) : null}
+              {index > 0 && seg.showBasmala ? (
+                <Text
+                  style={[
+                    styles.segmentBasmala,
+                    {
+                      fontSize,
+                      lineHeight: Math.round(fontSize * 2),
+                      fontFamily: quranFontFamily,
+                    },
+                  ]}
+                >
+                  {BASMALAH}
+                </Text>
+              ) : null}
+              <Text
+                style={[
+                  styles.quranText,
+                  { fontSize, lineHeight: Math.round(fontSize * 2), fontFamily: quranFontFamily },
+                ]}
+              >
+                {seg.text}
+              </Text>
+            </View>
+          ))}
+        </View>
+      </ScrollView>
+
+      {renderPicker()}
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: { flex: 1, backgroundColor: '#FBFDFB', ...FIXED_LAYOUT_STYLE },
+  headerBtn: {
+    flex: 1,
+    height: 54,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#D7E5DB',
+    borderRadius: 12,
+    paddingHorizontal: 2,
+    paddingVertical: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerBtnActive: {
+    borderWidth: 2,
+    borderColor: '#1F6F4A',
+    backgroundColor: '#EEF8F2',
+  },
+  selectorLabel: {
+    fontSize: 12,
+    color: '#6E8B7D',
+    fontFamily: 'Cairo_600SemiBold',
+    lineHeight: 15,
+  },
+  selectorLabelActive: {
+    color: '#1F6F4A',
+  },
+  selectorValue: {
+    fontSize: 15,
+    color: '#1F3D2B',
+    fontFamily: 'Cairo_700Bold',
+    lineHeight: 20,
+    textAlign: 'center',
+    writingDirection: 'rtl',
+  },
+  selectorValueActive: {
+    color: '#145738',
+  },
+  scroll: { flex: 1 },
+  content: {
+    flexGrow: 1,
+    paddingHorizontal: 14,
+    paddingTop: 14,
+    paddingBottom: 16,
+    gap: 12,
+  },
+  textCard: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: '#E6EFE9',
+    paddingHorizontal: 18,
+    paddingVertical: 20,
+    gap: 14,
+    shadowColor: '#000',
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 1,
+  },
+  zoomHint: {
+    fontSize: 11,
+    color: '#9AB3A5',
+    textAlign: 'center',
+    fontFamily: 'Cairo_400Regular',
+    writingDirection: 'rtl',
+  },
+  segment: {
+    gap: 8,
+    paddingVertical: 6,
+  },
+  separator: {
+    height: 1,
+    backgroundColor: '#B7D3C3',
+    marginVertical: 6,
+  },
+  segmentSurahTitle: {
+    color: '#1F5F43',
+    textAlign: 'center',
+    writingDirection: 'rtl',
+  },
+  segmentBasmala: {
+    color: '#3B6A52',
+    textAlign: 'center',
+    writingDirection: 'rtl',
+  },
+  quranText: {
+    fontSize: 24,
+    lineHeight: 48,
+    color: '#1E2D25',
+    textAlign: 'right',
+    fontFamily: 'Cairo_400Regular',
+    writingDirection: 'rtl',
+  },
+  modalRoot: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    ...FIXED_LAYOUT_STYLE,
+  },
+  modalBackdrop: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(0,0,0,0.35)',
+  },
+  modalCard: {
+    maxHeight: '82%',
+    backgroundColor: '#FBFDFB',
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    paddingTop: 10,
+    paddingHorizontal: 14,
+    borderWidth: 1,
+    borderColor: '#E3ECE7',
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 10,
+    paddingHorizontal: 4,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E8EFEA',
+    marginBottom: 6,
+  },
+  modalTitle: {
+    fontSize: 20,
+    color: '#1F3D2B',
+    fontFamily: 'Cairo_700Bold',
+  },
+  closeBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    backgroundColor: '#EEF6F1',
+    borderRadius: 10,
+  },
+  closeBtnText: {
+    color: '#1F5F43',
+    fontFamily: 'Cairo_700Bold',
+    fontSize: 13,
+  },
+  list: { flexGrow: 0 },
+  surahRow: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    paddingVertical: 14,
+    paddingHorizontal: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#EEF3EF',
+    gap: 12,
+  },
+  surahRowActive: {
+    backgroundColor: '#EEF8F2',
+    borderRadius: 10,
+  },
+  surahIndex: {
+    width: 34,
+    textAlign: 'center',
+    color: '#7A9488',
+    fontFamily: 'Cairo_700Bold',
+    fontSize: 14,
+  },
+  surahRowText: {
+    flex: 1,
+    fontSize: 24,
+    color: '#1E2D25',
+    fontFamily: 'Cairo_500Medium',
+    textAlign: 'right',
+    writingDirection: 'rtl',
+  },
+  surahRowTextActive: {
+    color: '#1F6F4A',
+    fontFamily: 'Cairo_700Bold',
+  },
+  partRow: {
+    paddingVertical: 14,
+    paddingHorizontal: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#EEF3EF',
+    gap: 6,
+  },
+  partRowActive: {
+    backgroundColor: '#EEF8F2',
+    borderRadius: 10,
+  },
+  partRowTitle: {
+    fontSize: 22,
+    color: '#1E2D25',
+    fontFamily: 'Cairo_700Bold',
+    textAlign: 'right',
+    writingDirection: 'rtl',
+  },
+  partRowTitleActive: {
+    color: '#1F6F4A',
+  },
+  partRowPreview: {
+    fontSize: 18,
+    lineHeight: 32,
+    color: '#557565',
+    fontFamily: 'Cairo_400Regular',
+    textAlign: 'right',
+    writingDirection: 'rtl',
+  },
+  rangeMeta: {
+    fontSize: 11,
+    color: '#7A9488',
+    fontFamily: 'Cairo_400Regular',
+    textAlign: 'right',
+    writingDirection: 'rtl',
+  },
+});
