@@ -18,11 +18,11 @@ import { BackButton, headerStyles } from '../components/BackButton';
 import {
   BASMALAH,
   surahs,
-  juzItems,
   hizbItems,
   getSurahContent,
   getSurahSegments,
   getRangeSegments,
+  getRobosForHizb,
   getThomnsForHizb,
   syncSelectionForVerse,
   syncSelectionForRange,
@@ -44,14 +44,14 @@ function getPinchDistance(touches: NativeTouchEvent['touches']) {
   return Math.sqrt(dx * dx + dy * dy);
 }
 
-type PickerKind = 'surah' | 'juz' | 'hizb' | 'thomn' | null;
+type PickerKind = 'surah' | 'hizb' | 'robo' | 'thomn' | null;
 
 export function ReaderScreen({ navigation }: Props) {
   const {
     surah,
     thomnPos,
+    roboPos,
     hizb,
-    juz,
     mode,
     fontSize,
     scrollOffset,
@@ -102,6 +102,11 @@ export function ReaderScreen({ navigation }: Props) {
     () => hizbThomns.find((t) => t.posInHizb === thomnPos) || hizbThomns[0],
     [hizbThomns, thomnPos],
   );
+  const hizbRobos = useMemo(() => getRobosForHizb(hizb), [hizb]);
+  const selectedRobo = useMemo(
+    () => hizbRobos.find((r) => r.posInHizb === roboPos) || hizbRobos[0],
+    [hizbRobos, roboPos],
+  );
 
   const resetScroll = () => {
     scrollOffsetRef.current = 0;
@@ -115,19 +120,18 @@ export function ReaderScreen({ navigation }: Props) {
   };
 
   const segments = useMemo<TextSegment[]>(() => {
-    if (mode === 'juz') {
-      const item = juzItems.find((x) => x.id === juz);
-      return item ? getRangeSegments(item) : [];
-    }
     if (mode === 'hizb') {
       const item = hizbItems.find((x) => x.id === hizb);
       return item ? getRangeSegments(item) : [];
+    }
+    if (mode === 'robo') {
+      return selectedRobo ? getRangeSegments(selectedRobo) : [];
     }
     if (mode === 'thomn') {
       return selectedThomn ? getRangeSegments(selectedThomn) : [];
     }
     return getSurahContent(surah).segments;
-  }, [mode, surah, juz, hizb, selectedThomn]);
+  }, [mode, surah, hizb, selectedRobo, selectedThomn]);
 
   const handleTouchStart = (e: NativeSyntheticEvent<NativeTouchEvent>) => {
     const distance = getPinchDistance(e.nativeEvent.touches);
@@ -179,10 +183,10 @@ export function ReaderScreen({ navigation }: Props) {
               <Text style={styles.modalTitle}>
                 {picker === 'surah'
                   ? 'اختر السورة'
-                  : picker === 'juz'
-                    ? 'اختر الجزء'
-                    : picker === 'hizb'
-                      ? 'اختر الحزب'
+                  : picker === 'hizb'
+                    ? 'اختر الحزب'
+                    : picker === 'robo'
+                      ? `اختر الربع (الحزب ${hizb})`
                       : `اختر الثمن (الحزب ${hizb})`}
               </Text>
             </View>
@@ -210,30 +214,38 @@ export function ReaderScreen({ navigation }: Props) {
             ) : (
               (() => {
                 const isThomn = picker === 'thomn';
-                const items: RangeItem[] = picker === 'juz' ? juzItems : picker === 'hizb' ? hizbItems : hizbThomns;
+                const isRobo = picker === 'robo';
+                const items: RangeItem[] = isThomn
+                  ? hizbThomns
+                  : isRobo
+                    ? hizbRobos
+                    : hizbItems;
                 return (
                   <FlatList
                     data={items}
-                    keyExtractor={(item) => String(isThomn ? `${item.hizb}-${item.posInHizb}` : item.id)}
+                    keyExtractor={(item) =>
+                      String(isThomn || isRobo ? `${item.hizb}-${item.posInHizb}` : item.id)
+                    }
                     style={styles.list}
                     contentContainerStyle={{ paddingBottom: 12 }}
                     initialNumToRender={20}
                     renderItem={({ item }) => {
                       const selected = isThomn
                         ? item.posInHizb === thomnPos && item.hizb === hizb
-                        : picker === 'juz'
-                          ? item.id === juz
+                        : isRobo
+                          ? item.posInHizb === roboPos && item.hizb === hizb
                           : item.id === hizb;
-                      const label =
-                        picker === 'juz'
-                          ? `الجزء ${item.id}`
-                          : picker === 'hizb'
-                            ? `الحزب ${item.id}`
-                            : `الثمن ${item.posInHizb}${item.nameAr ? ` - ${item.nameAr}` : ''}`;
+                      const label = isThomn
+                        ? `الثمن ${item.posInHizb}${item.nameAr ? ` - ${item.nameAr}` : ''}`
+                        : isRobo
+                          ? `${item.nameAr ?? `الربع ${item.posInHizb}`}`
+                          : `الحزب ${item.id}`;
                       return (
                         <Pressable
                           style={[styles.partRow, selected && styles.partRowActive]}
-                          onPress={() => onSelectRange(item, isThomn ? 'thomn' : (picker as 'juz' | 'hizb'))}
+                          onPress={() =>
+                            onSelectRange(item, isThomn ? 'thomn' : isRobo ? 'robo' : 'hizb')
+                          }
                         >
                           <Text style={[styles.partRowTitle, selected && styles.partRowTitleActive]}>{label}</Text>
                           <Text style={styles.partRowPreview} numberOfLines={2}>
@@ -259,17 +271,8 @@ export function ReaderScreen({ navigation }: Props) {
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
-      {/* Header: back button + 4 selector buttons in one row, all sharing one style (RTL order) */}
+      {/* Header: back button + 4 selector buttons in one row, all sharing one style */}
       <View style={headerStyles.bar}>
-        <Pressable
-          style={[styles.headerBtn, mode === 'juz' && styles.headerBtnActive]}
-          onPress={() => setPicker('juz')}
-        >
-          <Text style={[styles.selectorLabel, mode === 'juz' && styles.selectorLabelActive]}>الجزء</Text>
-          <Text style={[styles.selectorValue, mode === 'juz' && styles.selectorValueActive]} numberOfLines={1}>
-            {juz}
-          </Text>
-        </Pressable>
         <Pressable
           style={[styles.headerBtn, mode === 'hizb' && styles.headerBtnActive]}
           onPress={() => setPicker('hizb')}
@@ -277,6 +280,15 @@ export function ReaderScreen({ navigation }: Props) {
           <Text style={[styles.selectorLabel, mode === 'hizb' && styles.selectorLabelActive]}>الحزب</Text>
           <Text style={[styles.selectorValue, mode === 'hizb' && styles.selectorValueActive]} numberOfLines={1}>
             {hizb}
+          </Text>
+        </Pressable>
+        <Pressable
+          style={[styles.headerBtn, mode === 'robo' && styles.headerBtnActive]}
+          onPress={() => setPicker('robo')}
+        >
+          <Text style={[styles.selectorLabel, mode === 'robo' && styles.selectorLabelActive]}>الربع</Text>
+          <Text style={[styles.selectorValue, mode === 'robo' && styles.selectorValueActive]} numberOfLines={1}>
+            {roboPos}
           </Text>
         </Pressable>
         <Pressable
