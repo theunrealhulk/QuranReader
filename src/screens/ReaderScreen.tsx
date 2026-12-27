@@ -12,6 +12,7 @@ import {
   Animated,
   PanResponder,
   useWindowDimensions,
+  Platform,
   type ScrollViewInstance,
   type TextLayoutEvent,
 } from 'react-native';
@@ -37,6 +38,7 @@ import {
 import { MAX_FONT, MIN_FONT, useSettings, type ReaderMode } from '../theme/settings';
 import { quranFontMap } from '../theme/fonts';
 import { colorizeRuns } from '../utils/tajweedColor';
+import { WebView } from 'react-native-webview';
 import { FIXED_LAYOUT_STYLE } from '../theme/layout';
 import { getAyahAudioUrls } from '../utils/recitations';
 
@@ -187,6 +189,40 @@ function buildColoredParts(
   return parts;
 }
 
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function buildVerseHtml(
+  parts: ColoredPart[],
+  fontSize: number,
+  _isPlaying: boolean,
+): string {
+  const body = parts
+    .map((part) => {
+      const s = escapeHtml(part.s);
+      if (part.marker) {
+        return `<span class="marker" onclick="window.ReactNativeWebView.postMessage('marker')">${s}</span>`;
+      }
+      if (part.done) return `<span class="done">${s}</span>`;
+      if (part.color) return `<span style="color:${part.color}">${s}</span>`;
+      return s;
+    })
+    .join('');
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
+    body { margin:0; padding:0; font-family: 'Cairo','Amiri',serif; font-size:${fontSize}px; line-height:${Math.round(fontSize * 2)}px; color:#1E2D25; text-align:right; direction:rtl; }
+    .done { color:#C2410C; }
+    .marker { color:#1F6F4A; font-weight:bold; cursor:pointer; }
+  </style></head><body>${body}<script>
+    function postHeight(){ window.ReactNativeWebView && window.ReactNativeWebView.postMessage('height:' + document.body.scrollHeight); }
+    window.addEventListener('load', postHeight);
+    postHeight();
+  </script></body></html>`;
+}
+
 // One verse line. While its audio plays, the text color changes letter by
 // letter from the right (reading start) up to the current audio position.
 // The text is drawn only once, so the layout never overlaps.
@@ -205,11 +241,6 @@ const VerseLine = memo(function VerseLine({
 }: VerseLineProps) {
   const fullText = marker ? `${text}${marker}` : text;
   const markerStart = text.length;
-  const textStyle = [
-    styles.quranText,
-    { fontSize, lineHeight: Math.round(fontSize * 2), fontFamily },
-  ];
-
   const doneChars =
     isPlaying && progress > 0 ? progress * fullText.length : 0;
   const runs = useMemo(() => colorizeRuns(text), [text]);
@@ -217,6 +248,7 @@ const VerseLine = memo(function VerseLine({
     () => buildColoredParts(fullText, text.length, runs, doneChars, markerStart),
     [fullText, text.length, runs, doneChars, markerStart],
   );
+  const [webHeight, setWebHeight] = useState(Math.max(fontSize * 2.4, 40));
 
   return (
     <View
@@ -226,35 +258,57 @@ const VerseLine = memo(function VerseLine({
         onLineLayout(`${surahNumber}:${aya}`, segKey, y, height);
       }}
     >
-      <Text style={textStyle}>
-        {parts.map((part, i) => {
-          const colorStyle = part.done
-            ? styles.highlightColor
-            : part.color
-              ? { color: part.color }
-              : undefined;
-          if (part.marker) {
+      {Platform.OS === 'web' ? (
+        <Text
+          style={[
+            styles.quranText,
+            { fontSize, lineHeight: Math.round(fontSize * 2), fontFamily },
+          ]}
+        >
+          {parts.map((part, i) => {
+            const colorStyle = part.done
+              ? styles.highlightColor
+              : part.color
+                ? { color: part.color }
+                : undefined;
+            if (part.marker) {
+              return (
+                <Text
+                  key={i}
+                  onPress={() => onPressMarker(surahNumber, aya)}
+                  style={[
+                    styles.verseMarker,
+                    isPlaying && styles.verseMarkerActive,
+                    colorStyle,
+                  ]}
+                >
+                  {part.s}
+                </Text>
+              );
+            }
             return (
-              <Text
-                key={i}
-                onPress={() => onPressMarker(surahNumber, aya)}
-                style={[
-                  styles.verseMarker,
-                  isPlaying && styles.verseMarkerActive,
-                  colorStyle,
-                ]}
-              >
+              <Text key={i} style={colorStyle}>
                 {part.s}
               </Text>
             );
-          }
-          return (
-            <Text key={i} style={colorStyle}>
-              {part.s}
-            </Text>
-          );
-        })}
-      </Text>
+          })}
+        </Text>
+      ) : (
+        <WebView
+          originWhitelist={['*']}
+          source={{ html: buildVerseHtml(parts, fontSize, isPlaying) }}
+          style={{ width: '100%', height: webHeight }}
+          scrollEnabled={false}
+          onMessage={(e) => {
+            const msg = e.nativeEvent.data;
+            if (msg === 'marker') onPressMarker(surahNumber, aya);
+            if (msg.startsWith('height:')) {
+              const h = Number(msg.slice(7));
+              if (h > 0) setWebHeight(h);
+            }
+          }}
+        />
+      )}
     </View>
   );
 });
