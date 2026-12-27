@@ -5,6 +5,7 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/RootNavigator';
 import { AppButton } from '../components/AppButton';
 import { QiblaCompass } from '../components/QiblaCompass';
+import { PrayerTimes } from '../components/PrayerTimes';
 import { FIXED_LAYOUT_STYLE } from '../theme/layout';
 import { useSettings, type ReaderTrack } from '../theme/settings';
 
@@ -35,10 +36,7 @@ export function HomeScreen({ navigation }: Props) {
           <Text style={styles.logoGlyph}>ق</Text>
         </View>
 
-        <View style={styles.titleBlock}>
-          <Text style={styles.title}>قارئ القرآن</Text>
-          <Text style={styles.subtitle}>قراءة مريحة ومتدبرة</Text>
-        </View>
+        <PrayerTimes />
 
         <View style={styles.buttons}>
           <AppButton label="إبدأ القراءة" variant="primary" onPress={() => openReader('main')} />
@@ -123,22 +121,6 @@ const styles = StyleSheet.create({
     color: '#F6FAF7',
     fontFamily: 'Cairo_700Bold',
     marginTop: -4,
-  },
-  titleBlock: {
-    alignItems: 'center',
-    gap: 8,
-  },
-  title: {
-    fontSize: 36,
-    color: '#183B2A',
-    fontFamily: 'Cairo_700Bold',
-    writingDirection: 'rtl',
-  },
-  subtitle: {
-    fontSize: 15,
-    color: '#6B8A78',
-    fontFamily: 'Cairo_400Regular',
-    writingDirection: 'rtl',
   },
   buttons: {
     marginTop: 12,
