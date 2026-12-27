@@ -1,21 +1,34 @@
 import React from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import { View, Text, StyleSheet, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/RootNavigator';
 import { AppButton } from '../components/AppButton';
 import { QiblaCompass } from '../components/QiblaCompass';
 import { FIXED_LAYOUT_STYLE } from '../theme/layout';
+import { useSettings, type ReaderTrack } from '../theme/settings';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Home'>;
 
 export function HomeScreen({ navigation }: Props) {
+  const { setActiveTrack } = useSettings();
+
+  // Open the reader on the track of the button; each track keeps its own position.
+  const openReader = (track: ReaderTrack) => {
+    setActiveTrack(track);
+    navigation.navigate('Reader');
+  };
+
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
       <View style={styles.decorTop} />
       <View style={styles.decorBottom} />
 
-      <View style={styles.content}>
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+      >
         <QiblaCompass />
 
         <View style={styles.logo}>
@@ -28,13 +41,29 @@ export function HomeScreen({ navigation }: Props) {
         </View>
 
         <View style={styles.buttons}>
-          <AppButton label="إبدأ القراءة" variant="primary" onPress={() => navigation.navigate('Reader')} />
+          <AppButton label="إبدأ القراءة" variant="primary" onPress={() => openReader('main')} />
+          <View style={styles.trackRow}>
+            <AppButton
+              label="التلاوة اليومية"
+              variant="orange"
+              fontSize={15}
+              style={styles.trackButton}
+              onPress={() => openReader('daily')}
+            />
+            <AppButton
+              label="تلاوة الحفظ"
+              variant="blue"
+              fontSize={15}
+              style={styles.trackButton}
+              onPress={() => openReader('hifz')}
+            />
+          </View>
           <AppButton label="الإعدادات" variant="secondary" onPress={() => navigation.navigate('Settings')} />
           <AppButton label="خروج" variant="danger" onPress={() => { /* Exit: on Android can use BackHandler; placeholder for now */ }} />
         </View>
 
         <Text style={styles.version}>الإصدار 1.0</Text>
-      </View>
+      </ScrollView>
     </SafeAreaView>
   );
 }
@@ -44,6 +73,9 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#F6FAF7',
     ...FIXED_LAYOUT_STYLE,
+  },
+  scroll: {
+    flex: 1,
   },
   decorTop: {
     position: 'absolute',
@@ -66,12 +98,12 @@ const styles = StyleSheet.create({
     opacity: 0.9,
   },
   content: {
-    flex: 1,
+    flexGrow: 1,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 32,
-    paddingVertical: 20,
-    gap: 18,
+    paddingVertical: 16,
+    gap: 16,
   },
   logo: {
     width: 96,
@@ -109,12 +141,20 @@ const styles = StyleSheet.create({
     writingDirection: 'rtl',
   },
   buttons: {
-    marginTop: 16,
-    gap: 14,
+    marginTop: 12,
+    gap: 12,
     alignItems: 'center',
   },
+  trackRow: {
+    width: 300,
+    flexDirection: 'row',
+    gap: 12,
+  },
+  trackButton: {
+    width: 144,
+  },
   version: {
-    marginTop: 8,
+    marginTop: 4,
     fontSize: 12,
     color: '#9AB3A5',
     fontFamily: 'Cairo_400Regular',

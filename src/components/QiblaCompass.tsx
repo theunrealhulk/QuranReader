@@ -12,16 +12,25 @@ const LABELS: Record<Status, string> = {
   error: 'تعذر تحديد القبلة، اضغط للمحاولة',
 };
 
+// JavaScript weekday order: 0 is Sunday.
+const ARABIC_DAYS = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+
+function formatCoords(latitude: number, longitude: number) {
+  return `${latitude.toFixed(2)}, ${longitude.toFixed(2)}`;
+}
+
 export function QiblaCompass() {
   const [status, setStatus] = useState<Status>('loading');
   const [bearing, setBearing] = useState<number | null>(null);
   const [heading, setHeading] = useState(0);
+  const [place, setPlace] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let alive = true;
     let subscription: Location.LocationSubscription | null = null;
     setStatus('loading');
+    setPlace(null);
 
     (async () => {
       try {
@@ -39,7 +48,8 @@ export function QiblaCompass() {
           accuracy: Location.Accuracy.Balanced,
         });
         if (!alive) return;
-        setBearing(qiblaBearing(position.coords.latitude, position.coords.longitude));
+        const { latitude, longitude } = position.coords;
+        setBearing(qiblaBearing(latitude, longitude));
 
         // trueHeading needs location permission; fall back to magnetic north.
         subscription = await Location.watchHeadingAsync((data) => {
@@ -52,6 +62,17 @@ export function QiblaCompass() {
           return;
         }
         setStatus('ready');
+
+        // Find the place name. Show coordinates if the lookup fails.
+        try {
+          const addresses = await Location.reverseGeocodeAsync({ latitude, longitude });
+          if (!alive) return;
+          const address = addresses[0];
+          const name = address?.city || address?.subregion || address?.region || address?.country;
+          setPlace(name || formatCoords(latitude, longitude));
+        } catch {
+          if (alive) setPlace(formatCoords(latitude, longitude));
+        }
       } catch {
         if (alive) setStatus('error');
       }
@@ -67,6 +88,8 @@ export function QiblaCompass() {
 
   const canRetry = status === 'denied' || status === 'error';
   const rotation = bearing === null ? 0 : bearing - heading;
+  const dayName = ARABIC_DAYS[new Date().getDay()];
+  const header = place ? `${dayName}، ${place}` : dayName;
 
   return (
     <Pressable
@@ -75,6 +98,7 @@ export function QiblaCompass() {
       accessibilityRole={canRetry ? 'button' : undefined}
       accessibilityLabel={LABELS[status]}
     >
+      <Text style={styles.header}>{header}</Text>
       <View style={styles.ring}>
         {status === 'ready' ? (
           <View style={[styles.needle, { transform: [{ rotate: `${rotation}deg` }] }]}>
@@ -94,6 +118,14 @@ const styles = StyleSheet.create({
   container: {
     alignItems: 'center',
     gap: 6,
+  },
+  header: {
+    fontSize: 14,
+    color: '#183B2A',
+    fontFamily: 'Cairo_600SemiBold',
+    writingDirection: 'rtl',
+    textAlign: 'center',
+    maxWidth: 280,
   },
   ring: {
     width: 64,

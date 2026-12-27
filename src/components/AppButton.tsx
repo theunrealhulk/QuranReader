@@ -1,29 +1,31 @@
 import React from 'react';
 import { Pressable, Text, ViewStyle, StyleSheet } from 'react-native';
 
-type Variant = 'primary' | 'secondary' | 'danger';
+type Variant = 'primary' | 'secondary' | 'danger' | 'orange' | 'blue';
 
 type Props = {
   label: string;
   onPress?: () => void;
   variant?: Variant;
   style?: ViewStyle;
+  fontSize?: number;
 };
 
-export function AppButton({ label, onPress, variant = 'primary', style }: Props) {
+export function AppButton({ label, onPress, variant = 'primary', style, fontSize = 20 }: Props) {
   const v = stylesByVariant[variant];
+  const raised = variant === 'primary' || variant === 'orange' || variant === 'blue';
   return (
     <Pressable
       onPress={onPress}
       style={({ pressed }) => [
         styles.button,
         { backgroundColor: v.bg, borderColor: v.border },
-        variant === 'primary' ? styles.primaryShadow : null,
+        raised ? styles.primaryShadow : null,
         pressed ? { opacity: 0.8 } : null,
         style,
       ]}
     >
-      <Text style={[styles.label, { color: v.text, fontFamily: v.font }]}>{label}</Text>
+      <Text style={[styles.label, { color: v.text, fontFamily: v.font, fontSize }]}>{label}</Text>
     </Pressable>
   );
 }
@@ -32,6 +34,8 @@ const stylesByVariant: Record<Variant, { bg: string; border: string; text: strin
   primary: { bg: '#1F6F4A', border: '#1F6F4A', text: '#FFFFFF', font: 'Cairo_700Bold' },
   secondary: { bg: '#FFFFFF', border: '#CFE0D6', text: '#1F6F4A', font: 'Cairo_600SemiBold' },
   danger: { bg: '#F3F7F5', border: '#E8DCDC', text: '#8A5A5A', font: 'Cairo_500Medium' },
+  orange: { bg: '#E07B2A', border: '#E07B2A', text: '#FFFFFF', font: 'Cairo_700Bold' },
+  blue: { bg: '#2F6FB5', border: '#2F6FB5', text: '#FFFFFF', font: 'Cairo_700Bold' },
 };
 
 const styles = StyleSheet.create({
