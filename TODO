@@ -1,0 +1,9 @@
+READING MODE
+ - make sure text loaded match real warch quran with colored vowels (all inconsistant )
+ - make individual word when clicked open popup with 2 buttons 
+   leter (in arabic) when clicked it should play that specefic word with the reciter voice
+   read (in arabic) should start record while holded and after a user attempt is record he can play it to compare it with reciter pronounciation 
+- update vers reading effect (after we know the exact words being played for true sync effect)
+SETTINGS MODE
+ - make sure each reciter listed once (highest quality) 
+- all reciter names should be in arabic not english
