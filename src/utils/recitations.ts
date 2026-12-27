@@ -22,24 +22,24 @@ export const WARSH_RECITER_ARABIC_NAMES: Record<string, string> = {
 export const FALLBACK_RECITERS: Reciter[] = [
   {
     id: 1,
-    name: '(Warsh) Ibrahim Al-Dosary',
+    name: 'إبراهيم الدوسري',
     nameAr: 'إبراهيم الدوسري',
     subfolder: 'warsh/warsh_ibrahim_aldosary_128kbps',
-    bitrate: '128kbps',
+    bitrate: '',
   },
   {
     id: 2,
-    name: '(Warsh) Yassin Al-Jazaery',
+    name: 'ياسين الجزري',
     nameAr: 'ياسين الجزري',
     subfolder: 'warsh/warsh_yassin_al_jazaery_64kbps',
-    bitrate: '64kbps',
+    bitrate: '',
   },
   {
     id: 3,
-    name: '(Warsh) Abdul Basit',
+    name: 'عبد الباسط',
     nameAr: 'عبد الباسط',
     subfolder: 'warsh/warsh_Abdul_Basit_128kbps',
-    bitrate: '128kbps',
+    bitrate: '',
   },
 ];
 
@@ -53,8 +53,7 @@ export function isWarshReciter(subfolder: string): boolean {
 }
 
 export function formatReciter(reciter: Reciter): string {
-  const base = reciter.nameAr || reciter.name;
-  return reciter.bitrate ? `${base} (${reciter.bitrate})` : base;
+  return reciter.nameAr || reciter.name;
 }
 
 function pad3(value: number): string {
@@ -66,12 +65,18 @@ function audioUrl(subfolder: string, surah: number, hafsAyah: number): string {
 }
 
 /**
- * EveryAyah files use Hafs (Kufi) ayah numbers. The reader shows Warsh
- * (Madani) ayah numbers. This maps the shown ayah to the everyayah file(s).
- * Warsh recitations on everyayah use Warsh numbers, so no mapping is needed.
+ * EveryAyah files use Hafs (Kufi) ayah numbers for most reciters, even the
+ * Warsh ones. Abdul Basit's files are the exception: they are numbered by
+ * Warsh (Madani) ayah numbers. The reader shows Warsh ayah numbers, so the
+ * shown ayah is mapped to the everyayah file(s) for Hafs-numbered reciters.
  */
+// Reciters whose everyayah files are numbered by Warsh (Madani) ayah numbers.
+const WARSH_NUMBERED_SUBFOLDERS = new Set<string>([
+  'warsh/warsh_Abdul_Basit_128kbps',
+]);
+
 export function getAyahAudioUrls(subfolder: string, surah: number, aya: number): string[] {
-  if (isWarshReciter(subfolder)) {
+  if (WARSH_NUMBERED_SUBFOLDERS.has(subfolder)) {
     return [audioUrl(subfolder, surah, aya)];
   }
   const mapped = WARSHAYAH_MAP[String(surah)]?.[aya - 1];
@@ -89,7 +94,7 @@ export function parseRecitations(payload: unknown): Reciter[] {
     if (typeof entry.subfolder !== 'string' || typeof entry.name !== 'string') continue;
     list.push({
       id: Number(key) || list.length + 1,
-      name: entry.name,
+      name: WARSH_RECITER_ARABIC_NAMES[entry.subfolder] || entry.name,
       nameAr: WARSH_RECITER_ARABIC_NAMES[entry.subfolder],
       subfolder: entry.subfolder,
       bitrate: typeof entry.bitrate === 'string' ? entry.bitrate : '',
