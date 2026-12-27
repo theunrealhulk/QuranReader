@@ -11,7 +11,7 @@ import { getCalendarDates, type CalendarDate } from '../utils/dates';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Home'>;
 
-function CalendarCard({ day, month }: CalendarDate) {
+function CalendarCard({ day, month }: Pick<CalendarDate, 'day' | 'month'>) {
   return (
     <View style={styles.dateCard}>
       <Text style={styles.dateDay}>{day}</Text>
@@ -60,11 +60,17 @@ export function HomeScreen({ navigation }: Props) {
         <QiblaCompass />
 
         <View style={styles.dateRow}>
-          <CalendarCard day={gregorian.day} month={gregorian.month} />
+          <View style={styles.dateColumn}>
+            <CalendarCard day={gregorian.day} month={gregorian.month} />
+            <Text style={styles.dateYear}>{gregorian.year}</Text>
+          </View>
           <View style={styles.logo}>
             <Text style={styles.logoGlyph}>ق</Text>
           </View>
-          <CalendarCard day={hijri.day} month={hijri.month} />
+          <View style={styles.dateColumn}>
+            <CalendarCard day={hijri.day} month={hijri.month} />
+            <Text style={styles.dateYear}>{hijri.year}</Text>
+          </View>
         </View>
 
         <View style={styles.titleBlock}>
@@ -144,6 +150,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
+  dateColumn: {
+    alignItems: 'center',
+    gap: 6,
+  },
   dateCard: {
     width: 96,
     height: 96,
@@ -162,12 +172,18 @@ const styles = StyleSheet.create({
     fontFamily: 'Cairo_700Bold',
   },
   dateMonth: {
-    fontSize: 12,
-    lineHeight: 17,
+    fontSize: 15,
+    lineHeight: 20,
     color: '#1F6F4A',
     fontFamily: 'Cairo_600SemiBold',
     writingDirection: 'rtl',
     textAlign: 'center',
+  },
+  dateYear: {
+    fontSize: 14,
+    lineHeight: 20,
+    color: '#183B2A',
+    fontFamily: 'Cairo_600SemiBold',
   },
   logo: {
     width: 96,
