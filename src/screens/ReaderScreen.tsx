@@ -9,6 +9,9 @@ import {
   NativeTouchEvent,
   Modal,
   FlatList,
+  Animated,
+  PanResponder,
+  useWindowDimensions,
   type ScrollViewInstance,
   type TextLayoutEvent,
 } from 'react-native';
@@ -395,6 +398,52 @@ export function ReaderScreen({ navigation }: Props) {
     player.play();
   }, [playingAll, player, reciterSubfolder, segments]);
 
+  const { width: winWidth, height: winHeight } = useWindowDimensions();
+  const BUTTON_SIZE = 42;
+  const [btnPos] = useState(() => new Animated.ValueXY({ x: 12, y: 79 }));
+  const btnPosRef = useRef({ x: 12, y: 79 });
+  const btnStartRef = useRef({ x: 12, y: 79 });
+  const winRef = useRef({ w: winWidth, h: winHeight });
+  winRef.current = { w: winWidth, h: winHeight };
+  const playSelectionRef = useRef(playSelection);
+  playSelectionRef.current = playSelection;
+
+  // Keep the floating button inside the screen: below the header and above the bottom edge.
+  const clampBtn = (x: number, y: number) => {
+    const maxX = Math.max(8, winRef.current.w - BUTTON_SIZE - 8);
+    const maxY = Math.max(79, winRef.current.h - BUTTON_SIZE - 24);
+    return { x: Math.min(Math.max(8, x), maxX), y: Math.min(Math.max(79, y), maxY) };
+  };
+
+  // Drag the floating button with one finger. A tap (no move) plays or pauses.
+  const panResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onPanResponderGrant: () => {
+        btnStartRef.current = btnPosRef.current;
+      },
+      onPanResponderMove: (_, gesture) => {
+        const next = clampBtn(btnStartRef.current.x + gesture.dx, btnStartRef.current.y + gesture.dy);
+        btnPosRef.current = next;
+        btnPos.setValue(next);
+      },
+      onPanResponderRelease: (_, gesture) => {
+        if (Math.abs(gesture.dx) < 4 && Math.abs(gesture.dy) < 4) {
+          btnPosRef.current = btnStartRef.current;
+          btnPos.setValue(btnStartRef.current);
+          playSelectionRef.current();
+          return;
+        }
+        const next = clampBtn(btnStartRef.current.x + gesture.dx, btnStartRef.current.y + gesture.dy);
+        btnPosRef.current = next;
+        btnPos.setValue(next);
+      },
+      onPanResponderTerminate: () => {
+        btnPos.setValue(btnPosRef.current);
+      },
+    }),
+  ).current;
+
   const handleTouchStart = (e: NativeSyntheticEvent<NativeTouchEvent>) => {
     const distance = getPinchDistance(e.nativeEvent.touches);
     if (distance) {
@@ -574,13 +623,19 @@ export function ReaderScreen({ navigation }: Props) {
         <BackButton onPress={() => navigation.goBack()} />
       </View>
 
-      {/* Small floating button under the header buttons on the left: play all selected text */}
-      <Pressable
-        style={[styles.playAllBtn, playingAll && styles.playAllBtnActive]}
-        onPress={playSelection}
-        hitSlop={8}
+      {/* Small floating button under the header buttons on the left: play all selected text.
+          Drag it with one finger. A tap plays or pauses. */}
+      <Animated.View
+        style={[
+          styles.playAllBtn,
+          playingAll && styles.playAllBtnActive,
+          { transform: btnPos.getTranslateTransform() },
+        ]}
+        {...panResponder.panHandlers}
+        accessible
         accessibilityRole="button"
         accessibilityLabel={playingAll ? 'إيقاف تشغيل النص' : 'تشغيل النص المحدد'}
+        onAccessibilityTap={playSelection}
       >
         {playingAll ? (
           <View style={styles.pauseIcon}>
@@ -590,7 +645,7 @@ export function ReaderScreen({ navigation }: Props) {
         ) : (
           <View style={styles.playIcon} />
         )}
-      </Pressable>
+      </Animated.View>
 
       <ScrollView
         ref={scrollRef}
@@ -717,8 +772,8 @@ const styles = StyleSheet.create({
   },
   playAllBtn: {
     position: 'absolute',
-    top: 79,
-    left: 12,
+    top: 0,
+    left: 0,
     width: 42,
     height: 42,
     borderRadius: 21,
