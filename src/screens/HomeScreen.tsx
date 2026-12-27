@@ -5,6 +5,7 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/RootNavigator';
 import { AppButton } from '../components/AppButton';
 import { QiblaCompass } from '../components/QiblaCompass';
+import { PrayerTimes } from '../components/PrayerTimes';
 import { FIXED_LAYOUT_STYLE } from '../theme/layout';
 import { useSettings, type ReaderTrack } from '../theme/settings';
 import { getCalendarDates, type CalendarDate } from '../utils/dates';
@@ -73,10 +74,7 @@ export function HomeScreen({ navigation }: Props) {
           </View>
         </View>
 
-        <View style={styles.titleBlock}>
-          <Text style={styles.title}>قارئ القرآن</Text>
-          <Text style={styles.subtitle}>قراءة مريحة ومتدبرة</Text>
-        </View>
+        <PrayerTimes />
 
         <View style={styles.buttons}>
           <AppButton label="إبدأ القراءة" variant="primary" onPress={() => openReader('main')} />
@@ -100,7 +98,6 @@ export function HomeScreen({ navigation }: Props) {
           <AppButton label="خروج" variant="danger" onPress={() => { /* Exit: on Android can use BackHandler; placeholder for now */ }} />
         </View>
 
-        <Text style={styles.version}>الإصدار 1.0</Text>
       </ScrollView>
     </SafeAreaView>
   );
@@ -139,7 +136,7 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 16,
+    paddingHorizontal: 8,
     paddingVertical: 16,
     gap: 16,
   },
@@ -204,22 +201,6 @@ const styles = StyleSheet.create({
     fontFamily: 'Cairo_700Bold',
     marginTop: -4,
   },
-  titleBlock: {
-    alignItems: 'center',
-    gap: 8,
-  },
-  title: {
-    fontSize: 36,
-    color: '#183B2A',
-    fontFamily: 'Cairo_700Bold',
-    writingDirection: 'rtl',
-  },
-  subtitle: {
-    fontSize: 15,
-    color: '#6B8A78',
-    fontFamily: 'Cairo_400Regular',
-    writingDirection: 'rtl',
-  },
   buttons: {
     marginTop: 12,
     gap: 12,
@@ -232,11 +213,5 @@ const styles = StyleSheet.create({
   },
   trackButton: {
     width: 144,
-  },
-  version: {
-    marginTop: 4,
-    fontSize: 12,
-    color: '#9AB3A5',
-    fontFamily: 'Cairo_400Regular',
   },
 });
