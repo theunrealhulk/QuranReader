@@ -10,6 +10,7 @@ import {
   Modal,
   FlatList,
   type ScrollViewInstance,
+  type TextLayoutEvent,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -67,8 +68,50 @@ type VerseLineProps = {
   onPressMarker: (surahNumber: number, aya: number) => void;
 };
 
-// One verse line. While its audio plays, a colored copy of the text is shown
-// from the right (reading start) up to the current audio progress.
+type LineRange = { start: number; end: number };
+type OverlayPart = { s: string; done: boolean; marker: boolean };
+
+// Splits the full verse text into colored parts by wrapped line.
+// The color moves letter by letter, and only on the current wrapped line.
+function buildOverlayParts(
+  fullText: string,
+  ranges: LineRange[],
+  doneChars: number,
+  markerStart: number,
+): OverlayPart[] {
+  const parts: OverlayPart[] = [];
+  const push = (from: number, to: number, done: boolean) => {
+    if (to <= from) return;
+    // Keep the ayah marker bold so the line breaks match the base text.
+    if (from < markerStart && to > markerStart) {
+      parts.push({ s: fullText.slice(from, markerStart), done, marker: false });
+      parts.push({ s: fullText.slice(markerStart, to), done, marker: true });
+    } else {
+      parts.push({ s: fullText.slice(from, to), done, marker: from >= markerStart });
+    }
+  };
+  let pos = 0;
+  for (const range of ranges) {
+    const start = Math.max(range.start, pos);
+    const end = Math.max(range.end, start);
+    if (start > pos) push(pos, start, false);
+    if (doneChars >= end) {
+      push(start, end, true);
+    } else if (doneChars <= start) {
+      push(start, end, false);
+    } else {
+      const cut = Math.max(start, Math.min(end, Math.floor(doneChars)));
+      push(start, cut, true);
+      push(cut, end, false);
+    }
+    pos = end;
+  }
+  if (pos < fullText.length) push(pos, fullText.length, false);
+  return parts;
+}
+
+// One verse line. While its audio plays, the text turns orange letter by
+// letter from the right (reading start) up to the current audio position.
 const VerseLine = memo(function VerseLine({
   text,
   marker,
@@ -80,16 +123,44 @@ const VerseLine = memo(function VerseLine({
   progress,
   onPressMarker,
 }: VerseLineProps) {
-  const [width, setWidth] = useState(0);
+  const fullText = marker ? `${text}${marker}` : text;
+  const markerStart = text.length;
+  const [ranges, setRanges] = useState<LineRange[]>([]);
   const textStyle = [
     styles.quranText,
     { fontSize, lineHeight: Math.round(fontSize * 2), fontFamily },
   ];
-  const showHighlight = isPlaying && progress > 0 && width > 0;
+
+  // Find where each wrapped line starts and ends in the full verse text.
+  const handleTextLayout = useCallback(
+    (event: TextLayoutEvent) => {
+      const next: LineRange[] = [];
+      let cursor = 0;
+      for (const line of event.nativeEvent.lines) {
+        if (!line.text) continue;
+        let index = fullText.indexOf(line.text, cursor);
+        if (index < 0) index = cursor;
+        next.push({ start: index, end: index + line.text.length });
+        cursor = index + line.text.length;
+      }
+      setRanges((prev) =>
+        prev.length === next.length &&
+        prev.every((r, i) => r.start === next[i].start && r.end === next[i].end)
+          ? prev
+          : next,
+      );
+    },
+    [fullText],
+  );
+
+  const showHighlight = isPlaying && progress > 0 && ranges.length > 0;
+  const parts = showHighlight
+    ? buildOverlayParts(fullText, ranges, progress * fullText.length, markerStart)
+    : [];
 
   return (
-    <View style={styles.verseLine} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
-      <Text style={textStyle}>
+    <View style={styles.verseLine}>
+      <Text style={textStyle} onTextLayout={handleTextLayout}>
         {text}
         {marker ? (
           <Text
@@ -101,10 +172,19 @@ const VerseLine = memo(function VerseLine({
         ) : null}
       </Text>
       {showHighlight ? (
-        <View pointerEvents="none" style={[styles.highlightClip, { width: width * progress }]}>
-          <Text style={[...textStyle, styles.highlightText, { width }]}>
-            {text}
-            {marker ? <Text style={[styles.verseMarker, styles.highlightColor]}>{marker}</Text> : null}
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+          <Text style={[...textStyle, styles.highlightBase]}>
+            {parts.map((part, i) => (
+              <Text
+                key={i}
+                style={[
+                  part.marker && styles.verseMarker,
+                  part.done ? styles.highlightColor : styles.highlightHidden,
+                ]}
+              >
+                {part.s}
+              </Text>
+            ))}
           </Text>
         </View>
       ) : null}
@@ -600,18 +680,11 @@ const styles = StyleSheet.create({
   verseLine: {
     position: 'relative',
   },
-  highlightClip: {
-    position: 'absolute',
-    top: 0,
-    bottom: 0,
-    right: 0,
-    overflow: 'hidden',
+  highlightBase: {
+    color: 'transparent',
   },
-  highlightText: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    color: '#C2410C',
+  highlightHidden: {
+    color: 'transparent',
   },
   highlightColor: {
     color: '#C2410C',
