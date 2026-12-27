@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { View, Text, Pressable, ScrollView, StyleSheet, Switch } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { View, Text, Pressable, ScrollView, StyleSheet, Switch, Modal, FlatList } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/RootNavigator';
@@ -7,10 +7,15 @@ import { BackButton, headerStyles } from '../components/BackButton';
 import { quranFonts, quranFontMap } from '../theme/fonts';
 import { FIXED_LAYOUT_STYLE } from '../theme/layout';
 import { useSettings } from '../theme/settings';
+import {
+  FALLBACK_RECITERS,
+  fetchReciters,
+  formatReciter,
+  type Reciter,
+} from '../utils/recitations';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Settings'>;
 
-const RECITERS = ['مشاري العفاسي', 'عبد الباسط عبد الصمد', 'محمود خليل الحصري', 'ماهر المعيقلي'];
 const QUALITIES = ['منخفضة', 'متوسطة', 'عالية'];
 
 function SelectRow({
@@ -55,12 +60,77 @@ function SelectRow({
   );
 }
 
+function ReciterSelect({
+  value,
+  reciters,
+  onChange,
+}: {
+  value: string;
+  reciters: Reciter[];
+  onChange: (subfolder: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const selected = reciters.find((r) => r.subfolder === value);
+  const selectedLabel = selected ? formatReciter(selected) : value;
+  return (
+    <View style={styles.row}>
+      <Pressable style={styles.select} onPress={() => setOpen(true)}>
+        <Text style={styles.chev}>▾</Text>
+        <Text style={styles.selectValue} numberOfLines={1}>{selectedLabel}</Text>
+      </Pressable>
+      <Text style={styles.rowLabel}>القارئ</Text>
+      <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
+        <Pressable style={styles.modalBackdrop} onPress={() => setOpen(false)}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>اختر القارئ</Text>
+            <FlatList
+              data={reciters}
+              keyExtractor={(item) => item.subfolder}
+              style={styles.modalList}
+              initialNumToRender={20}
+              renderItem={({ item }) => {
+                const active = item.subfolder === value;
+                return (
+                  <Pressable
+                    style={[styles.reciterRow, active && styles.reciterRowActive]}
+                    onPress={() => {
+                      onChange(item.subfolder);
+                      setOpen(false);
+                    }}
+                  >
+                    <Text style={[styles.reciterText, active && styles.reciterTextActive]}>
+                      {formatReciter(item)}
+                    </Text>
+                  </Pressable>
+                );
+              }}
+            />
+          </View>
+        </Pressable>
+      </Modal>
+    </View>
+  );
+}
+
 export function SettingsScreen({ navigation }: Props) {
-  const { quranFontKey, setQuranFontKey } = useSettings();
-  const [reciter, setReciter] = useState('مشاري العفاسي');
+  const { quranFontKey, setQuranFontKey, reciterSubfolder, setReciterSubfolder } = useSettings();
+  const [reciters, setReciters] = useState<Reciter[]>(FALLBACK_RECITERS);
   const [quality, setQuality] = useState('عالية');
   const [autoPlay, setAutoPlay] = useState(true);
   const previewFontFamily = quranFontMap[quranFontKey];
+
+  // Read the reciter list from everyayah.com; keep the fallback list on failure.
+  useEffect(() => {
+    let alive = true;
+    fetchReciters()
+      .then((list) => {
+        if (alive) setReciters(list);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
@@ -125,11 +195,10 @@ export function SettingsScreen({ navigation }: Props) {
 
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>مصدر صوت القارئ</Text>
-          <SelectRow
-            label="القارئ"
-            value={reciter}
-            options={RECITERS.map((r) => ({ label: r, value: r }))}
-            onChange={setReciter}
+          <ReciterSelect
+            value={reciterSubfolder}
+            reciters={reciters}
+            onChange={setReciterSubfolder}
           />
           <View style={styles.divider} />
           <SelectRow
@@ -221,6 +290,39 @@ const styles = StyleSheet.create({
     textAlign: 'right',
   },
   chev: { fontSize: 14, color: '#5A7A68' },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.25)',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  modalCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#E6EFE9',
+  },
+  modalTitle: {
+    fontSize: 18,
+    color: '#183B2A',
+    textAlign: 'center',
+    marginBottom: 12,
+    fontFamily: 'Cairo_700Bold',
+  },
+  modalList: { maxHeight: 400 },
+  reciterRow: {
+    paddingVertical: 10,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+  },
+  reciterRowActive: { backgroundColor: '#EEF6F1' },
+  reciterText: {
+    fontSize: 15,
+    color: '#223A2F',
+    fontFamily: 'Cairo_400Regular',
+  },
+  reciterTextActive: { color: '#1F6F4A', fontFamily: 'Cairo_700Bold' },
   optionsInline: { flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 8 },
   optionChip: {
     paddingHorizontal: 10,

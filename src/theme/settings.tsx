@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { quranFontMap, QuranFontKey } from './fonts';
+import { DEFAULT_RECITER_SUBFOLDER } from '../utils/recitations';
 
 export type ReaderMode = 'surah' | 'hizb' | 'robo' | 'thomn';
 
@@ -21,6 +22,7 @@ export type ReaderState = {
   quranFontKey: QuranFontKey;
   fontSize: number;
   activeTrack: ReaderTrack;
+  reciterSubfolder: string;
   progress: Record<ReaderTrack, ReaderProgress>;
 };
 
@@ -48,6 +50,7 @@ const defaultState: ReaderState = {
   quranFontKey: 'cairo',
   fontSize: 24,
   activeTrack: 'main',
+  reciterSubfolder: DEFAULT_RECITER_SUBFOLDER,
   progress: {
     main: createDefaultProgress(),
     daily: createDefaultProgress(),
@@ -101,6 +104,7 @@ type StoredShape = Partial<ReaderProgress> & {
   quranFontKey?: unknown;
   fontSize?: unknown;
   activeTrack?: unknown;
+  reciterSubfolder?: unknown;
   progress?: unknown;
 };
 
@@ -112,6 +116,10 @@ function sanitize(raw: StoredShape): ReaderState {
   const base = {
     quranFontKey: sanitizeFontKey(raw.quranFontKey),
     fontSize: clampInt(raw.fontSize, MIN_FONT, MAX_FONT, defaultState.fontSize),
+    reciterSubfolder:
+      typeof raw.reciterSubfolder === 'string' && raw.reciterSubfolder.length > 0
+        ? raw.reciterSubfolder
+        : DEFAULT_RECITER_SUBFOLDER,
   };
 
   if (isRecord(raw.progress)) {
@@ -147,10 +155,12 @@ type SettingsContextValue = ReaderProgress & {
   quranFontKey: QuranFontKey;
   fontSize: number;
   activeTrack: ReaderTrack;
+  reciterSubfolder: string;
   tracks: Record<ReaderTrack, ReaderProgress>;
   hydrated: boolean;
   setActiveTrack: (track: ReaderTrack) => void;
   setQuranFontKey: (key: QuranFontKey) => void;
+  setReciterSubfolder: (subfolder: string) => void;
   setReaderSelection: (
     selection: Partial<Pick<ReaderProgress, 'mode' | 'surah' | 'juz' | 'hizb' | 'roboPos' | 'thomnPos'>>,
   ) => void;
@@ -236,10 +246,12 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       quranFontKey: state.quranFontKey,
       fontSize: state.fontSize,
       activeTrack: state.activeTrack,
+      reciterSubfolder: state.reciterSubfolder,
       tracks: state.progress,
       hydrated,
       setActiveTrack: (activeTrack) => update((current) => ({ ...current, activeTrack })),
       setQuranFontKey: (quranFontKey) => update((current) => ({ ...current, quranFontKey })),
+      setReciterSubfolder: (reciterSubfolder) => update((current) => ({ ...current, reciterSubfolder })),
       setReaderSelection: (selection) => updateProgress((progress) => ({ ...progress, ...selection })),
       setFontSize: (size) =>
         update((current) => ({

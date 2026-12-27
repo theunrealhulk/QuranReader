@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -9,10 +9,15 @@ import {
   NativeTouchEvent,
   Modal,
   FlatList,
+  Animated,
+  PanResponder,
+  useWindowDimensions,
   type ScrollViewInstance,
+  type TextLayoutEvent,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { setAudioModeAsync, useAudioPlayer } from 'expo-audio';
 import { RootStackParamList } from '../navigation/RootNavigator';
 import { BackButton, headerStyles } from '../components/BackButton';
 import {
@@ -33,6 +38,7 @@ import {
 import { MAX_FONT, MIN_FONT, useSettings, type ReaderMode } from '../theme/settings';
 import { quranFontMap } from '../theme/fonts';
 import { FIXED_LAYOUT_STYLE } from '../theme/layout';
+import { getAyahAudioUrls } from '../utils/recitations';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Reader'>;
 
@@ -46,6 +52,186 @@ function getPinchDistance(touches: NativeTouchEvent['touches']) {
 
 type PickerKind = 'surah' | 'hizb' | 'robo' | 'thomn' | null;
 
+// Splits a verse line into the text and the ending ayah marker (﴿n﴾).
+function splitVerseLine(line: string) {
+  const match = line.match(/^(.*?)(﴿\s*(\d+)\s*﴾)\s*$/);
+  if (!match) return { text: line, marker: null, aya: null };
+  return { text: match[1], marker: match[2], aya: Number(match[3]) };
+}
+
+type QueueEntry = { key: string; url: string; fileIndex: number; fileCount: number };
+
+// One entry per audio file. A verse can use more than one file.
+function buildQueueEntries(
+  subfolder: string,
+  verses: { surahNumber: number; aya: number }[],
+): QueueEntry[] {
+  const entries: QueueEntry[] = [];
+  for (const verse of verses) {
+    const urls = getAyahAudioUrls(subfolder, verse.surahNumber, verse.aya);
+    const key = `${verse.surahNumber}:${verse.aya}`;
+    urls.forEach((url, fileIndex) => {
+      entries.push({ key, url, fileIndex, fileCount: urls.length });
+    });
+  }
+  return entries;
+}
+
+// All verses shown in the current selection, in reading order.
+function getSegmentVerses(segments: TextSegment[]): { surahNumber: number; aya: number }[] {
+  const verses: { surahNumber: number; aya: number }[] = [];
+  for (const seg of segments) {
+    seg.text.split('\n').forEach((line, lineIndex) => {
+      const parsed = splitVerseLine(line);
+      const aya = parsed.aya ?? seg.firstAya + lineIndex;
+      verses.push({ surahNumber: seg.surahNumber, aya });
+    });
+  }
+  return verses;
+}
+
+type VerseLineProps = {
+  text: string;
+  marker: string | null;
+  surahNumber: number;
+  aya: number;
+  segKey: string;
+  fontSize: number;
+  fontFamily: string;
+  isPlaying: boolean;
+  progress: number;
+  onPressMarker: (surahNumber: number, aya: number) => void;
+  onLineLayout: (key: string, segKey: string, y: number, height: number) => void;
+};
+
+type LineRange = { start: number; end: number };
+type TextPart = { s: string; done: boolean; marker: boolean };
+
+// Splits the full verse text into colored parts by wrapped line.
+// The color moves letter by letter, and only on the current wrapped line.
+function buildTextParts(
+  fullText: string,
+  ranges: LineRange[],
+  doneChars: number,
+  markerStart: number,
+): TextPart[] {
+  const parts: TextPart[] = [];
+  const push = (from: number, to: number, done: boolean) => {
+    if (to <= from) return;
+    // Keep the ayah marker bold so the line breaks match the base text.
+    if (from < markerStart && to > markerStart) {
+      parts.push({ s: fullText.slice(from, markerStart), done, marker: false });
+      parts.push({ s: fullText.slice(markerStart, to), done, marker: true });
+    } else {
+      parts.push({ s: fullText.slice(from, to), done, marker: from >= markerStart });
+    }
+  };
+  let pos = 0;
+  for (const range of ranges) {
+    const start = Math.max(range.start, pos);
+    const end = Math.max(range.end, start);
+    if (start > pos) push(pos, start, false);
+    if (doneChars >= end) {
+      push(start, end, true);
+    } else if (doneChars <= start) {
+      push(start, end, false);
+    } else {
+      const cut = Math.max(start, Math.min(end, Math.floor(doneChars)));
+      push(start, cut, true);
+      push(cut, end, false);
+    }
+    pos = end;
+  }
+  if (pos < fullText.length) push(pos, fullText.length, false);
+  return parts;
+}
+
+// One verse line. While its audio plays, the text color changes letter by
+// letter from the right (reading start) up to the current audio position.
+// The text is drawn only once, so the layout never overlaps.
+const VerseLine = memo(function VerseLine({
+  text,
+  marker,
+  surahNumber,
+  aya,
+  segKey,
+  fontSize,
+  fontFamily,
+  isPlaying,
+  progress,
+  onPressMarker,
+  onLineLayout,
+}: VerseLineProps) {
+  const fullText = marker ? `${text}${marker}` : text;
+  const markerStart = text.length;
+  const [ranges, setRanges] = useState<LineRange[]>([]);
+  const textStyle = [
+    styles.quranText,
+    { fontSize, lineHeight: Math.round(fontSize * 2), fontFamily },
+  ];
+
+  // Find where each wrapped line starts and ends in the full verse text.
+  const handleTextLayout = useCallback(
+    (event: TextLayoutEvent) => {
+      const next: LineRange[] = [];
+      let cursor = 0;
+      for (const line of event.nativeEvent.lines) {
+        if (!line.text) continue;
+        let index = fullText.indexOf(line.text, cursor);
+        if (index < 0) index = cursor;
+        next.push({ start: index, end: index + line.text.length });
+        cursor = index + line.text.length;
+      }
+      setRanges((prev) =>
+        prev.length === next.length &&
+        prev.every((r, i) => r.start === next[i].start && r.end === next[i].end)
+          ? prev
+          : next,
+      );
+    },
+    [fullText],
+  );
+
+  const doneChars =
+    isPlaying && progress > 0 && ranges.length > 0 ? progress * fullText.length : 0;
+  const parts = buildTextParts(fullText, ranges, doneChars, markerStart);
+
+  return (
+    <View
+      style={styles.verseLine}
+      onLayout={(e) => {
+        const { y, height } = e.nativeEvent.layout;
+        onLineLayout(`${surahNumber}:${aya}`, segKey, y, height);
+      }}
+    >
+      <Text style={textStyle} onTextLayout={handleTextLayout}>
+        {parts.map((part, i) => {
+          if (part.marker) {
+            return (
+              <Text
+                key={i}
+                onPress={() => onPressMarker(surahNumber, aya)}
+                style={[
+                  styles.verseMarker,
+                  isPlaying && styles.verseMarkerActive,
+                  part.done && styles.highlightColor,
+                ]}
+              >
+                {part.s}
+              </Text>
+            );
+          }
+          return (
+            <Text key={i} style={part.done ? styles.highlightColor : undefined}>
+              {part.s}
+            </Text>
+          );
+        })}
+      </Text>
+    </View>
+  );
+});
+
 export function ReaderScreen({ navigation }: Props) {
   const {
     surah,
@@ -57,13 +243,114 @@ export function ReaderScreen({ navigation }: Props) {
     scrollOffset,
     hydrated,
     quranFontKey,
+    reciterSubfolder,
     setReaderSelection,
     setFontSize,
     setScrollOffset,
   } = useSettings();
   const [scrollEnabled, setScrollEnabled] = useState(true);
   const [picker, setPicker] = useState<PickerKind>(null);
+  const [playingKey, setPlayingKey] = useState<string | null>(null);
+  const [playingProgress, setPlayingProgress] = useState(0);
+  const [playingAll, setPlayingAll] = useState(false);
+  const [restartVisible, setRestartVisible] = useState(false);
+  // 100ms updates keep the reading highlight in sync with the audio.
+  const player = useAudioPlayer(undefined, { updateInterval: 100 });
+  const queueRef = useRef<{ entries: QueueEntry[]; index: number } | null>(null);
+  // Saved selection queue to continue after a verse the user taps while playing.
+  const interruptedRef = useRef<{ entries: QueueEntry[]; nextIndex: number } | null>(null);
+  // Entries of the whole current selection, used when a verse playback ends.
+  const selectionEntriesRef = useRef<QueueEntry[]>([]);
   const quranFontFamily = quranFontMap[quranFontKey];
+
+  // Let the verse audio play on iOS when the silent switch is on.
+  useEffect(() => {
+    setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
+  }, []);
+
+  // Play the next file in the queue (next verse or next part of a verse),
+  // and move the reading highlight with the audio position.
+  useEffect(() => {
+    const sub = player.addListener('playbackStatusUpdate', (status) => {
+      const queue = queueRef.current;
+      if (!queue) return;
+      const entry = queue.entries[queue.index];
+      if (!entry) return;
+      if (status.didJustFinish) {
+        if (queue.index + 1 < queue.entries.length) {
+          queue.index += 1;
+          const next = queue.entries[queue.index];
+          setPlayingKey(next.key);
+          setPlayingProgress(next.fileIndex / next.fileCount);
+          player.replace({ uri: next.url });
+          player.play();
+        } else {
+          // The verse ended. Show the restart button beside play, and let the
+          // play button continue the selection after this verse.
+          const selectionEntries = selectionEntriesRef.current;
+          let lastIndex = -1;
+          selectionEntries.forEach((e, i) => {
+            if (e.key === entry.key) lastIndex = i;
+          });
+          if (lastIndex >= 0) {
+            interruptedRef.current = { entries: selectionEntries, nextIndex: lastIndex + 1 };
+            setRestartVisible(true);
+          }
+          queueRef.current = null;
+          setPlayingKey(null);
+          setPlayingAll(false);
+          setPlayingProgress(0);
+        }
+        return;
+      }
+      // Hold the highlight while there is no sound (loading, paused, buffering).
+      if (!status.playing) return;
+      const fileRatio =
+        status.duration > 0 ? Math.min(1, status.currentTime / status.duration) : 0;
+      const ratio = (entry.fileIndex + fileRatio) / entry.fileCount;
+      setPlayingProgress(Math.min(1, Math.max(0, ratio)));
+    });
+    return () => sub.remove();
+  }, [player]);
+
+  const playVerse = useCallback(
+    (surahNumber: number, aya: number) => {
+      const key = `${surahNumber}:${aya}`;
+      if (playingKey === key && player.playing) {
+        player.pause();
+        queueRef.current = null;
+        setPlayingKey(null);
+        setPlayingAll(false);
+        setPlayingProgress(0);
+        return;
+      }
+      // When the selection is playing (or was interrupted by a verse tap),
+      // remember to continue the selection after this verse.
+      const selectionEntries =
+        playingAll && queueRef.current
+          ? queueRef.current.entries
+          : interruptedRef.current?.entries;
+      if ((playingAll || restartVisible) && selectionEntries) {
+        let lastIndex = -1;
+        selectionEntries.forEach((entry, i) => {
+          if (entry.key === key) lastIndex = i;
+        });
+        if (lastIndex >= 0) {
+          interruptedRef.current = { entries: selectionEntries, nextIndex: lastIndex + 1 };
+          setRestartVisible(true);
+        }
+      }
+      const entries = buildQueueEntries(reciterSubfolder, [{ surahNumber, aya }]);
+      if (entries.length === 0) return;
+      queueRef.current = { entries, index: 0 };
+      setPlayingKey(key);
+      setPlayingAll(false);
+      setPlayingProgress(0);
+      player.replace({ uri: entries[0].url });
+      player.play();
+    },
+    [playingKey, player, reciterSubfolder, playingAll, restartVisible],
+  );
 
   const initialDistanceRef = useRef<number | null>(null);
   const initialFontSizeRef = useRef(fontSize);
@@ -71,6 +358,43 @@ export function ReaderScreen({ navigation }: Props) {
   const scrollOffsetRef = useRef(scrollOffset);
   const restoredRef = useRef(false);
   const pendingRestoreYRef = useRef<number | null>(null);
+
+  // Layout of each verse line in the scroll content, to auto-scroll to the playing verse.
+  const layoutRef = useRef<{
+    cardY: number;
+    segments: Record<string, { y: number; versesY: number }>;
+    lines: Record<string, { segKey: string; y: number; height: number }>;
+  }>({ cardY: 0, segments: {}, lines: {} });
+  const viewportHRef = useRef(0);
+
+  const handleLineLayout = useCallback((key: string, segKey: string, y: number, height: number) => {
+    layoutRef.current.lines[key] = { segKey, y, height };
+  }, []);
+
+  // Bring the playing verse to the middle of the screen when it is not fully visible.
+  const scrollToVerse = (key: string) => {
+    const { cardY, segments, lines } = layoutRef.current;
+    const line = lines[key];
+    const seg = line ? segments[line.segKey] : undefined;
+    const viewH = viewportHRef.current;
+    if (!line || !seg || viewH <= 0) return;
+    const top = cardY + seg.y + seg.versesY + line.y;
+    const bottom = top + line.height;
+    const visibleTop = scrollOffsetRef.current;
+    const visibleBottom = visibleTop + viewH;
+    const margin = 16;
+    if (top >= visibleTop + margin && bottom <= visibleBottom - margin) return;
+    const target = Math.max(0, top - Math.max(margin, (viewH - line.height) / 2));
+    scrollRef.current?.scrollTo({ y: target, animated: true });
+    scrollOffsetRef.current = target;
+  };
+
+  // Keep the playing verse on screen. Scroll when the playing verse changes.
+  useEffect(() => {
+    if (!playingKey) return;
+    const id = requestAnimationFrame(() => scrollToVerse(playingKey));
+    return () => cancelAnimationFrame(id);
+  }, [playingKey]);
 
   const commitScroll = () => setScrollOffset(scrollOffsetRef.current);
 
@@ -115,6 +439,8 @@ export function ReaderScreen({ navigation }: Props) {
   };
 
   const applySync = (sync: ReturnType<typeof syncSelectionForVerse>, selectedMode: ReaderMode) => {
+    interruptedRef.current = null;
+    setRestartVisible(false);
     setReaderSelection({ ...sync, mode: selectedMode });
     resetScroll();
   };
@@ -132,6 +458,121 @@ export function ReaderScreen({ navigation }: Props) {
     }
     return getSurahContent(surah).segments;
   }, [mode, surah, hizb, selectedRobo, selectedThomn]);
+
+  const selectionEntries = useMemo(
+    () => buildQueueEntries(reciterSubfolder, getSegmentVerses(segments)),
+    [reciterSubfolder, segments],
+  );
+  selectionEntriesRef.current = selectionEntries;
+
+  // Play or pause the audio of all verses in the current selection.
+  // After a verse tap, continue the selection after that verse.
+  const playSelection = useCallback(() => {
+    if (playingAll && player.playing) {
+      player.pause();
+      queueRef.current = null;
+      setPlayingKey(null);
+      setPlayingAll(false);
+      setPlayingProgress(0);
+      return;
+    }
+    if (interruptedRef.current) {
+      const { entries, nextIndex } = interruptedRef.current;
+      interruptedRef.current = null;
+      setRestartVisible(false);
+      if (entries.length === 0) return;
+      const startIndex = nextIndex < entries.length ? nextIndex : 0;
+      queueRef.current = { entries, index: startIndex };
+      const entry = entries[startIndex];
+      setPlayingKey(entry.key);
+      setPlayingAll(true);
+      setPlayingProgress(entry.fileIndex / entry.fileCount);
+      player.replace({ uri: entry.url });
+      player.play();
+      return;
+    }
+    const entries = buildQueueEntries(reciterSubfolder, getSegmentVerses(segments));
+    if (entries.length === 0) return;
+    queueRef.current = { entries, index: 0 };
+    setPlayingKey(entries[0].key);
+    setPlayingAll(true);
+    setPlayingProgress(0);
+    player.replace({ uri: entries[0].url });
+    player.play();
+  }, [playingAll, player, reciterSubfolder, segments]);
+
+  // Start the whole selection again from its first verse.
+  const playFromStart = useCallback(() => {
+    interruptedRef.current = null;
+    setRestartVisible(false);
+    const entries = buildQueueEntries(reciterSubfolder, getSegmentVerses(segments));
+    if (entries.length === 0) return;
+    queueRef.current = { entries, index: 0 };
+    setPlayingKey(entries[0].key);
+    setPlayingAll(true);
+    setPlayingProgress(0);
+    player.replace({ uri: entries[0].url });
+    player.play();
+  }, [player, reciterSubfolder, segments]);
+
+  const { width: winWidth, height: winHeight } = useWindowDimensions();
+  const BUTTON_SIZE = 42;
+  const GROUP_GAP = 8;
+  const [btnPos] = useState(() => new Animated.ValueXY({ x: 12, y: 79 }));
+  const btnPosRef = useRef({ x: 12, y: 79 });
+  const btnStartRef = useRef({ x: 12, y: 79 });
+  const winRef = useRef({ w: winWidth, h: winHeight });
+  winRef.current = { w: winWidth, h: winHeight };
+  const groupWidthRef = useRef(BUTTON_SIZE);
+  groupWidthRef.current = restartVisible ? BUTTON_SIZE * 2 + GROUP_GAP : BUTTON_SIZE;
+  const playSelectionRef = useRef(playSelection);
+  playSelectionRef.current = playSelection;
+
+  // Keep the floating buttons inside the screen: below the header and above the bottom edge.
+  const clampBtn = (x: number, y: number) => {
+    const maxX = Math.max(8, winRef.current.w - groupWidthRef.current - 8);
+    const maxY = Math.max(79, winRef.current.h - BUTTON_SIZE - 24);
+    return { x: Math.min(Math.max(8, x), maxX), y: Math.min(Math.max(79, y), maxY) };
+  };
+
+  // Move the buttons left when the restart button appears near the right edge.
+  useEffect(() => {
+    if (!restartVisible) return;
+    const next = clampBtn(btnPosRef.current.x, btnPosRef.current.y);
+    if (next.x !== btnPosRef.current.x || next.y !== btnPosRef.current.y) {
+      btnPosRef.current = next;
+      btnPos.setValue(next);
+    }
+  }, [restartVisible, btnPos]);
+
+  // Drag the floating button with one finger. A tap (no move) plays or pauses.
+  const panResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onPanResponderGrant: () => {
+        btnStartRef.current = btnPosRef.current;
+      },
+      onPanResponderMove: (_, gesture) => {
+        const next = clampBtn(btnStartRef.current.x + gesture.dx, btnStartRef.current.y + gesture.dy);
+        btnPosRef.current = next;
+        btnPos.setValue(next);
+      },
+      onPanResponderRelease: (_, gesture) => {
+        if (Math.abs(gesture.dx) < 4 && Math.abs(gesture.dy) < 4) {
+          btnPosRef.current = btnStartRef.current;
+          btnPos.setValue(btnStartRef.current);
+          playSelectionRef.current();
+          return;
+        }
+        const next = clampBtn(btnStartRef.current.x + gesture.dx, btnStartRef.current.y + gesture.dy);
+        btnPosRef.current = next;
+        btnPos.setValue(next);
+      },
+      onPanResponderTerminate: () => {
+        btnPos.setValue(btnPosRef.current);
+      },
+    }),
+  ).current;
 
   const handleTouchStart = (e: NativeSyntheticEvent<NativeTouchEvent>) => {
     const distance = getPinchDistance(e.nativeEvent.touches);
@@ -312,12 +753,52 @@ export function ReaderScreen({ navigation }: Props) {
         <BackButton onPress={() => navigation.goBack()} />
       </View>
 
+      {/* Small floating buttons under the header buttons on the left.
+          Play all selected text: tap to play or pause, drag to move.
+          The restart button appears beside it after a verse tap while playing. */}
+      <Animated.View
+        style={[styles.playAllGroup, { transform: btnPos.getTranslateTransform() }]}
+        pointerEvents="box-none"
+      >
+        <Animated.View
+          style={[styles.playAllBtn, playingAll && styles.playAllBtnActive]}
+          {...panResponder.panHandlers}
+          accessible
+          accessibilityRole="button"
+          accessibilityLabel={playingAll ? 'إيقاف تشغيل النص' : 'تشغيل النص المحدد'}
+          onAccessibilityTap={playSelection}
+        >
+          {playingAll ? (
+            <View style={styles.pauseIcon}>
+              <View style={styles.pauseBar} />
+              <View style={styles.pauseBar} />
+            </View>
+          ) : (
+            <View style={styles.playIcon} />
+          )}
+        </Animated.View>
+        {restartVisible ? (
+          <Pressable
+            style={styles.restartBtn}
+            onPress={playFromStart}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel="إعادة التشغيل من البداية"
+          >
+            <Text style={styles.restartIcon}>↻</Text>
+          </Pressable>
+        ) : null}
+      </Animated.View>
+
       <ScrollView
         ref={scrollRef}
         style={styles.scroll}
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
         scrollEnabled={scrollEnabled}
+        onLayout={(e) => {
+          viewportHRef.current = e.nativeEvent.layout.height;
+        }}
         onContentSizeChange={handleContentSizeChange}
         onScroll={(e) => {
           scrollOffsetRef.current = e.nativeEvent.contentOffset.y;
@@ -327,14 +808,28 @@ export function ReaderScreen({ navigation }: Props) {
       >
         <View
           style={styles.textCard}
+          onLayout={(e) => {
+            layoutRef.current.cardY = e.nativeEvent.layout.y;
+          }}
           onTouchStart={handleTouchStart}
           onTouchMove={handleTouchMove}
           onTouchEnd={handleTouchEnd}
           onTouchCancel={handleTouchEnd}
         >
           <Text style={styles.zoomHint}>قرّب إصبعين للتكبير / التصغير</Text>
-          {segments.map((seg, index) => (
-            <View key={`${seg.surahNumber}-${seg.firstAya}-${index}`} style={styles.segment}>
+          {segments.map((seg, index) => {
+            const segKey = `${seg.surahNumber}-${seg.firstAya}-${index}`;
+            return (
+            <View
+              key={segKey}
+              style={styles.segment}
+              onLayout={(e) => {
+                layoutRef.current.segments[segKey] = {
+                  ...(layoutRef.current.segments[segKey] ?? { versesY: 0 }),
+                  y: e.nativeEvent.layout.y,
+                };
+              }}
+            >
               {index > 0 ? <View style={styles.separator} /> : null}
               {index > 0 ? (
                 <Text
@@ -364,16 +859,41 @@ export function ReaderScreen({ navigation }: Props) {
                   {BASMALAH}
                 </Text>
               ) : null}
-              <Text
-                style={[
-                  styles.quranText,
-                  { fontSize, lineHeight: Math.round(fontSize * 2), fontFamily: quranFontFamily },
-                ]}
+              <View
+                style={styles.verses}
+                onLayout={(e) => {
+                  layoutRef.current.segments[segKey] = {
+                    ...(layoutRef.current.segments[segKey] ?? { y: 0 }),
+                    versesY: e.nativeEvent.layout.y,
+                  };
+                }}
               >
-                {seg.text}
-              </Text>
+                {seg.text.split('\n').map((line, lineIndex) => {
+                const parsed = splitVerseLine(line);
+                const aya = parsed.aya ?? seg.firstAya + lineIndex;
+                                const verseKey = `${seg.surahNumber}:${aya}`;
+                const isPlaying = playingKey === verseKey;
+                return (
+                  <VerseLine
+                    key={`${seg.surahNumber}-${aya}-${lineIndex}`}
+                    text={parsed.text}
+                    marker={parsed.marker}
+                    surahNumber={seg.surahNumber}
+                    aya={aya}
+                    segKey={segKey}
+                    fontSize={fontSize}
+                    fontFamily={quranFontFamily}
+                    isPlaying={isPlaying}
+                    progress={isPlaying ? playingProgress : 0}
+                    onPressMarker={playVerse}
+                    onLineLayout={handleLineLayout}
+                  />
+                );
+                })}
+              </View>
             </View>
-          ))}
+            );
+          })}
         </View>
       </ScrollView>
 
@@ -421,6 +941,71 @@ const styles = StyleSheet.create({
   selectorValueActive: {
     color: '#145738',
   },
+  playAllGroup: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    zIndex: 10,
+  },
+  playAllBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: '#1F6F4A',
+    alignItems: 'center',
+    justifyContent: 'center',
+    elevation: 4,
+    shadowColor: '#000',
+    shadowOpacity: 0.18,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 3 },
+  },
+  playAllBtnActive: {
+    backgroundColor: '#C2410C',
+  },
+  restartBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: '#1F6F4A',
+    alignItems: 'center',
+    justifyContent: 'center',
+    elevation: 4,
+    shadowColor: '#000',
+    shadowOpacity: 0.18,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 3 },
+  },
+  restartIcon: {
+    color: '#FFFFFF',
+    fontSize: 24,
+    lineHeight: 28,
+    fontWeight: '700',
+  },
+  playIcon: {
+    width: 0,
+    height: 0,
+    borderTopWidth: 8,
+    borderBottomWidth: 8,
+    borderLeftWidth: 12,
+    borderTopColor: 'transparent',
+    borderBottomColor: 'transparent',
+    borderLeftColor: '#FFFFFF',
+    marginLeft: 3,
+  },
+  pauseIcon: {
+    flexDirection: 'row',
+    gap: 4,
+  },
+  pauseBar: {
+    width: 4,
+    height: 15,
+    borderRadius: 1,
+    backgroundColor: '#FFFFFF',
+  },
   scroll: { flex: 1 },
   content: {
     flexGrow: 1,
@@ -455,6 +1040,13 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingVertical: 6,
   },
+  verses: {},
+  verseLine: {
+    position: 'relative',
+  },
+  highlightColor: {
+    color: '#C2410C',
+  },
   separator: {
     height: 1,
     backgroundColor: '#B7D3C3',
@@ -477,6 +1069,14 @@ const styles = StyleSheet.create({
     textAlign: 'right',
     fontFamily: 'Cairo_400Regular',
     writingDirection: 'rtl',
+  },
+  verseMarker: {
+    color: '#1F6F4A',
+    fontFamily: 'Cairo_700Bold',
+  },
+  verseMarkerActive: {
+    color: '#C2410C',
+    backgroundColor: '#FEF3C7',
   },
   modalRoot: {
     flex: 1,
