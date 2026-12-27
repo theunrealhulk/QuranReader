@@ -56,6 +56,37 @@ function splitVerseLine(line: string) {
   return { text: match[1], marker: match[2], aya: Number(match[3]) };
 }
 
+type QueueEntry = { key: string; url: string; fileIndex: number; fileCount: number };
+
+// One entry per audio file. A verse can use more than one file.
+function buildQueueEntries(
+  subfolder: string,
+  verses: { surahNumber: number; aya: number }[],
+): QueueEntry[] {
+  const entries: QueueEntry[] = [];
+  for (const verse of verses) {
+    const urls = getAyahAudioUrls(subfolder, verse.surahNumber, verse.aya);
+    const key = `${verse.surahNumber}:${verse.aya}`;
+    urls.forEach((url, fileIndex) => {
+      entries.push({ key, url, fileIndex, fileCount: urls.length });
+    });
+  }
+  return entries;
+}
+
+// All verses shown in the current selection, in reading order.
+function getSegmentVerses(segments: TextSegment[]): { surahNumber: number; aya: number }[] {
+  const verses: { surahNumber: number; aya: number }[] = [];
+  for (const seg of segments) {
+    seg.text.split('\n').forEach((line, lineIndex) => {
+      const parsed = splitVerseLine(line);
+      const aya = parsed.aya ?? seg.firstAya + lineIndex;
+      verses.push({ surahNumber: seg.surahNumber, aya });
+    });
+  }
+  return verses;
+}
+
 type VerseLineProps = {
   text: string;
   marker: string | null;
@@ -208,9 +239,10 @@ export function ReaderScreen({ navigation }: Props) {
   const [picker, setPicker] = useState<PickerKind>(null);
   const [playingKey, setPlayingKey] = useState<string | null>(null);
   const [playingProgress, setPlayingProgress] = useState(0);
+  const [playingAll, setPlayingAll] = useState(false);
   // 100ms updates keep the reading highlight in sync with the audio.
   const player = useAudioPlayer(undefined, { updateInterval: 100 });
-  const queueRef = useRef<{ key: string; urls: string[]; index: number } | null>(null);
+  const queueRef = useRef<{ entries: QueueEntry[]; index: number } | null>(null);
   const quranFontFamily = quranFontMap[quranFontKey];
 
   // Let the verse audio play on iOS when the silent switch is on.
@@ -218,21 +250,26 @@ export function ReaderScreen({ navigation }: Props) {
     setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
   }, []);
 
-  // Play the next file when a verse covers more than one Hafs ayah,
+  // Play the next file in the queue (next verse or next part of a verse),
   // and move the reading highlight with the audio position.
   useEffect(() => {
     const sub = player.addListener('playbackStatusUpdate', (status) => {
       const queue = queueRef.current;
       if (!queue) return;
+      const entry = queue.entries[queue.index];
+      if (!entry) return;
       if (status.didJustFinish) {
-        if (queue.index + 1 < queue.urls.length) {
+        if (queue.index + 1 < queue.entries.length) {
           queue.index += 1;
-          setPlayingProgress(queue.index / queue.urls.length);
-          player.replace({ uri: queue.urls[queue.index] });
+          const next = queue.entries[queue.index];
+          setPlayingKey(next.key);
+          setPlayingProgress(next.fileIndex / next.fileCount);
+          player.replace({ uri: next.url });
           player.play();
         } else {
           queueRef.current = null;
           setPlayingKey(null);
+          setPlayingAll(false);
           setPlayingProgress(0);
         }
         return;
@@ -241,7 +278,7 @@ export function ReaderScreen({ navigation }: Props) {
       if (!status.playing) return;
       const fileRatio =
         status.duration > 0 ? Math.min(1, status.currentTime / status.duration) : 0;
-      const ratio = (queue.index + fileRatio) / queue.urls.length;
+      const ratio = (entry.fileIndex + fileRatio) / entry.fileCount;
       setPlayingProgress(Math.min(1, Math.max(0, ratio)));
     });
     return () => sub.remove();
@@ -254,15 +291,17 @@ export function ReaderScreen({ navigation }: Props) {
         player.pause();
         queueRef.current = null;
         setPlayingKey(null);
+        setPlayingAll(false);
         setPlayingProgress(0);
         return;
       }
-      const urls = getAyahAudioUrls(reciterSubfolder, surahNumber, aya);
-      if (urls.length === 0) return;
-      queueRef.current = { key, urls, index: 0 };
+      const entries = buildQueueEntries(reciterSubfolder, [{ surahNumber, aya }]);
+      if (entries.length === 0) return;
+      queueRef.current = { entries, index: 0 };
       setPlayingKey(key);
+      setPlayingAll(false);
       setPlayingProgress(0);
-      player.replace({ uri: urls[0] });
+      player.replace({ uri: entries[0].url });
       player.play();
     },
     [playingKey, player, reciterSubfolder],
@@ -335,6 +374,26 @@ export function ReaderScreen({ navigation }: Props) {
     }
     return getSurahContent(surah).segments;
   }, [mode, surah, hizb, selectedRobo, selectedThomn]);
+
+  // Play or pause the audio of all verses in the current selection.
+  const playSelection = useCallback(() => {
+    if (playingAll && player.playing) {
+      player.pause();
+      queueRef.current = null;
+      setPlayingKey(null);
+      setPlayingAll(false);
+      setPlayingProgress(0);
+      return;
+    }
+    const entries = buildQueueEntries(reciterSubfolder, getSegmentVerses(segments));
+    if (entries.length === 0) return;
+    queueRef.current = { entries, index: 0 };
+    setPlayingKey(entries[0].key);
+    setPlayingAll(true);
+    setPlayingProgress(0);
+    player.replace({ uri: entries[0].url });
+    player.play();
+  }, [playingAll, player, reciterSubfolder, segments]);
 
   const handleTouchStart = (e: NativeSyntheticEvent<NativeTouchEvent>) => {
     const distance = getPinchDistance(e.nativeEvent.touches);
@@ -515,6 +574,24 @@ export function ReaderScreen({ navigation }: Props) {
         <BackButton onPress={() => navigation.goBack()} />
       </View>
 
+      {/* Small floating button under the header buttons on the left: play all selected text */}
+      <Pressable
+        style={[styles.playAllBtn, playingAll && styles.playAllBtnActive]}
+        onPress={playSelection}
+        hitSlop={8}
+        accessibilityRole="button"
+        accessibilityLabel={playingAll ? 'إيقاف تشغيل النص' : 'تشغيل النص المحدد'}
+      >
+        {playingAll ? (
+          <View style={styles.pauseIcon}>
+            <View style={styles.pauseBar} />
+            <View style={styles.pauseBar} />
+          </View>
+        ) : (
+          <View style={styles.playIcon} />
+        )}
+      </Pressable>
+
       <ScrollView
         ref={scrollRef}
         style={styles.scroll}
@@ -637,6 +714,47 @@ const styles = StyleSheet.create({
   },
   selectorValueActive: {
     color: '#145738',
+  },
+  playAllBtn: {
+    position: 'absolute',
+    top: 79,
+    left: 12,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: '#1F6F4A',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 10,
+    elevation: 4,
+    shadowColor: '#000',
+    shadowOpacity: 0.18,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 3 },
+  },
+  playAllBtnActive: {
+    backgroundColor: '#C2410C',
+  },
+  playIcon: {
+    width: 0,
+    height: 0,
+    borderTopWidth: 8,
+    borderBottomWidth: 8,
+    borderLeftWidth: 12,
+    borderTopColor: 'transparent',
+    borderBottomColor: 'transparent',
+    borderLeftColor: '#FFFFFF',
+    marginLeft: 3,
+  },
+  pauseIcon: {
+    flexDirection: 'row',
+    gap: 4,
+  },
+  pauseBar: {
+    width: 4,
+    height: 15,
+    borderRadius: 1,
+    backgroundColor: '#FFFFFF',
   },
   scroll: { flex: 1 },
   content: {
