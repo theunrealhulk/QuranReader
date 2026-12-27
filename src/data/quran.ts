@@ -1,4 +1,5 @@
 import quranData from '../../assets/quran-data.json';
+import warshDataRaw from '../../assets/quran-warsh.json';
 
 export type SurahName = string;
 
@@ -24,6 +25,27 @@ type QuranData = {
 };
 
 const data = quranData as unknown as QuranData;
+
+type WarshData = { surahNames: string[]; surahs: Record<string, string> };
+const warshRaw = warshDataRaw as unknown as WarshData;
+
+function normalizeWarshSurah(raw: string): string {
+  const lines = raw.split('\n');
+  const body = lines.filter((l) => !l.trim().startsWith('سُورَةُ') && !l.trim().startsWith('بِسْمِ'));
+  const text = body.join(' ');
+  const verses: string[] = [];
+  const regex = /(.+?)\((\d+)\)/g;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(text)) !== null) {
+    verses.push(`${match[1].trim()} ﴿${match[2]}﴾`);
+  }
+  return verses.join('\n');
+}
+
+const warshSurahs: Record<string, string> = {};
+for (const name of warshRaw.surahNames) {
+  warshSurahs[name] = normalizeWarshSurah(warshRaw.surahs[name] || '');
+}
 
 export const BASMALAH = 'بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ';
 
@@ -206,6 +228,31 @@ export function getSurahContent(surah: string) {
     bismillah: shouldShowBasmala(surahNumber) ? BASMALAH : '',
     text: data.surahs[surah] || '',
     segments: getSurahSegments(surah),
+    page: '—',
+    juz: '—',
+    hizb: '—',
+  };
+}
+
+export function getWarshSurahSegments(surah: string): TextSegment[] {
+  const surahNumber = getSurahNumber(surah);
+  return [
+    {
+      surahNumber,
+      surahName: surah,
+      firstAya: 1,
+      showBasmala: surahNumber !== 9,
+      text: warshSurahs[surah] || '',
+    },
+  ];
+}
+
+export function getWarshSurahContent(surah: string) {
+  const surahNumber = getSurahNumber(surah);
+  return {
+    bismillah: surahNumber !== 9 ? BASMALAH : '',
+    text: warshSurahs[surah] || '',
+    segments: getWarshSurahSegments(surah),
     page: '—',
     juz: '—',
     hizb: '—',

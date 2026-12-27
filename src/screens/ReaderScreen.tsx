@@ -12,6 +12,7 @@ import {
   Animated,
   PanResponder,
   useWindowDimensions,
+  Platform,
   type ScrollViewInstance,
   type TextLayoutEvent,
 } from 'react-native';
@@ -24,8 +25,7 @@ import {
   BASMALAH,
   surahs,
   hizbItems,
-  getSurahContent,
-  getSurahSegments,
+  getWarshSurahSegments,
   getRangeSegments,
   getRobosForHizb,
   getThomnsForHizb,
@@ -37,6 +37,11 @@ import {
 } from '../data/quran';
 import { MAX_FONT, MIN_FONT, useSettings, type ReaderMode } from '../theme/settings';
 import { quranFontMap } from '../theme/fonts';
+import { colorizeRuns } from '../utils/tajweedColor';
+import { WebView } from 'react-native-webview';
+import { Asset } from 'expo-asset';
+import { ttfFonts } from '../theme/ttfFonts';
+import type { QuranFontKey } from '../theme/fonts';
 import { FIXED_LAYOUT_STYLE } from '../theme/layout';
 import { getAyahAudioUrls } from '../utils/recitations';
 
@@ -98,6 +103,7 @@ type VerseLineProps = {
   segKey: string;
   fontSize: number;
   fontFamily: string;
+  quranFontKey: string;
   isPlaying: boolean;
   progress: number;
   onPressMarker: (surahNumber: number, aya: number) => void;
@@ -146,6 +152,90 @@ function buildTextParts(
   return parts;
 }
 
+type ColoredPart = { s: string; color: string | null; marker: boolean; done: boolean };
+
+function buildColoredParts(
+  fullText: string,
+  textLength: number,
+  runs: { start: number; end: number; color: string | null }[],
+  doneChars: number,
+  markerStart: number,
+): ColoredPart[] {
+  const colorAt = (i: number) => {
+    if (i >= textLength) return null;
+    const run = runs.find((r) => i >= r.start && i < r.end);
+    return run ? run.color : null;
+  };
+  const parts: ColoredPart[] = [];
+  let buf = '';
+  let currentColor: string | null = null;
+  let currentMarker = false;
+  let currentDone = false;
+  let currentKey: string | null = null;
+  for (let i = 0; i < fullText.length; i++) {
+    const done = doneChars > 0 && i < doneChars;
+    const color = done ? '#C2410C' : colorAt(i);
+    const marker = i >= markerStart;
+    const key = `${color}|${marker}|${done}`;
+    if (currentKey !== null && key !== currentKey) {
+      parts.push({ s: buf, color: currentColor, marker: currentMarker, done: currentDone });
+      buf = '';
+    }
+    if (buf === '') {
+      currentColor = color;
+      currentMarker = marker;
+      currentDone = done;
+    }
+    buf += fullText[i];
+    currentKey = key;
+  }
+  if (buf) parts.push({ s: buf, color: currentColor, marker: currentMarker, done: currentDone });
+  return parts;
+}
+
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function buildVerseHtml(
+  parts: ColoredPart[],
+  fontSize: number,
+  fontUrl: string | null,
+): string {
+  const fontFace = fontUrl ? `@font-face { font-family: 'QuranFont'; src: url('${fontUrl}'); }` : '';
+  const fontFamily = fontUrl
+    ? "'QuranFont', serif"
+    : "'Geeza Pro','Noto Naskh Arabic','Droid Arabic Naskh','Tahoma','Arial',serif";
+  let offset = 0;
+  const body = parts
+    .map((part) => {
+      const s = escapeHtml(part.s);
+      const start = offset;
+      const end = offset + part.s.length;
+      offset = end;
+      const data = `data-start="${start}" data-end="${end}"`;
+      if (part.marker) {
+        return `<span class="marker" ${data} onclick="window.ReactNativeWebView.postMessage('marker')">${s}</span>`;
+      }
+      if (part.color) return `<span style="color:${part.color}" ${data}>${s}</span>`;
+      return `<span ${data}>${s}</span>`;
+    })
+    .join('');
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${fontFace}
+    body { margin:0; padding:0; font-family: ${fontFamily}; font-size:${fontSize}px; line-height:${Math.round(fontSize * 2)}px; color:#1E2D25; text-align:right; direction:rtl; text-rendering:optimizeLegibility; font-feature-settings:"liga" 1, "calt" 1; -webkit-font-feature-settings:"liga" 1, "calt" 1; word-break:keep-all; overflow-wrap:break-word; }
+    .done { color:#C2410C !important; }
+    .marker { color:#1F6F4A; font-weight:bold; cursor:pointer; }
+    span { display:inline; }
+  </style></head><body>${body}<script>
+    function postHeight(){ window.ReactNativeWebView && window.ReactNativeWebView.postMessage('height:' + document.body.scrollHeight); }
+    window.addEventListener('load', postHeight);
+    postHeight();
+  </script></body></html>`;
+}
+
 // One verse line. While its audio plays, the text color changes letter by
 // letter from the right (reading start) up to the current audio position.
 // The text is drawn only once, so the layout never overlaps.
@@ -157,6 +247,7 @@ const VerseLine = memo(function VerseLine({
   segKey,
   fontSize,
   fontFamily,
+  quranFontKey,
   isPlaying,
   progress,
   onPressMarker,
@@ -164,37 +255,51 @@ const VerseLine = memo(function VerseLine({
 }: VerseLineProps) {
   const fullText = marker ? `${text}${marker}` : text;
   const markerStart = text.length;
-  const [ranges, setRanges] = useState<LineRange[]>([]);
-  const textStyle = [
-    styles.quranText,
-    { fontSize, lineHeight: Math.round(fontSize * 2), fontFamily },
-  ];
-
-  // Find where each wrapped line starts and ends in the full verse text.
-  const handleTextLayout = useCallback(
-    (event: TextLayoutEvent) => {
-      const next: LineRange[] = [];
-      let cursor = 0;
-      for (const line of event.nativeEvent.lines) {
-        if (!line.text) continue;
-        let index = fullText.indexOf(line.text, cursor);
-        if (index < 0) index = cursor;
-        next.push({ start: index, end: index + line.text.length });
-        cursor = index + line.text.length;
-      }
-      setRanges((prev) =>
-        prev.length === next.length &&
-        prev.every((r, i) => r.start === next[i].start && r.end === next[i].end)
-          ? prev
-          : next,
-      );
-    },
-    [fullText],
+  const rawDone = isPlaying && progress > 0 ? progress * fullText.length : 0;
+  let doneChars = rawDone;
+  if (doneChars > 0) {
+    let d = Math.ceil(doneChars);
+    const isMark = /[\u064B-\u065F\u0670\u06D6-\u06ED\u08F0-\u08F3\u0653\u0654\u0655\u0656\u0657\u0658\u0659\u065A\u06E1]/;
+    while (d < fullText.length && isMark.test(fullText[d])) d++;
+    doneChars = d;
+  }
+  const runs = useMemo(() => colorizeRuns(text), [text]);
+  const parts = useMemo(
+    () => buildColoredParts(fullText, text.length, runs, doneChars, markerStart),
+    [fullText, text.length, runs, doneChars, markerStart],
   );
-
-  const doneChars =
-    isPlaying && progress > 0 && ranges.length > 0 ? progress * fullText.length : 0;
-  const parts = buildTextParts(fullText, ranges, doneChars, markerStart);
+  // Static parts for the WebView: tajweed colors only, no audio highlight.
+  // This keeps the WebView from reloading on every progress tick.
+  const staticParts = useMemo(
+    () => buildColoredParts(fullText, text.length, runs, 0, markerStart),
+    [fullText, text.length, runs, markerStart],
+  );
+  const [webHeight, setWebHeight] = useState(Math.max(fontSize * 2.4, 40));
+  const webViewRef = useRef<WebView>(null);
+  const [fontUrl, setFontUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    const mod =
+      quranFontKey === 'cairo'
+        ? require('@expo-google-fonts/cairo/Cairo_400Regular.ttf')
+        : (ttfFonts as Record<string, any>)[quranFontKey];
+    if (!mod) return;
+    const asset = Asset.fromModule(mod);
+    asset
+      .downloadAsync()
+      .then(() => {
+        if (!cancelled) setFontUrl(asset.localUri ?? asset.uri);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [quranFontKey]);
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const js = `(function(){var done=${doneChars};var spans=document.querySelectorAll('span[data-start]');for(var i=0;i<spans.length;i++){var end=parseInt(spans[i].getAttribute('data-end'),10);if(end<=done)spans[i].classList.add('done');else spans[i].classList.remove('done');}})();true;`;
+    webViewRef.current?.injectJavaScript(js);
+  }, [doneChars]);
 
   return (
     <View
@@ -204,30 +309,64 @@ const VerseLine = memo(function VerseLine({
         onLineLayout(`${surahNumber}:${aya}`, segKey, y, height);
       }}
     >
-      <Text style={textStyle} onTextLayout={handleTextLayout}>
-        {parts.map((part, i) => {
-          if (part.marker) {
+      {Platform.OS === 'web' ? (
+        <Text
+          style={[
+            styles.quranText,
+            { fontSize, lineHeight: Math.round(fontSize * 2), fontFamily },
+          ]}
+        >
+          {parts.map((part, i) => {
+            const colorStyle = part.done
+              ? styles.highlightColor
+              : part.color
+                ? { color: part.color }
+                : undefined;
+            if (part.marker) {
+              return (
+                <Text
+                  key={i}
+                  onPress={() => onPressMarker(surahNumber, aya)}
+                  style={[
+                    styles.verseMarker,
+                    isPlaying && styles.verseMarkerActive,
+                    colorStyle,
+                  ]}
+                >
+                  {part.s}
+                </Text>
+              );
+            }
             return (
-              <Text
-                key={i}
-                onPress={() => onPressMarker(surahNumber, aya)}
-                style={[
-                  styles.verseMarker,
-                  isPlaying && styles.verseMarkerActive,
-                  part.done && styles.highlightColor,
-                ]}
-              >
+              <Text key={i} style={colorStyle}>
                 {part.s}
               </Text>
             );
-          }
-          return (
-            <Text key={i} style={part.done ? styles.highlightColor : undefined}>
-              {part.s}
-            </Text>
-          );
-        })}
-      </Text>
+          })}
+        </Text>
+      ) : (
+        <WebView
+          ref={webViewRef}
+          originWhitelist={['*']}
+          allowFileAccess={true}
+          allowFileAccessFromFileURLs={true}
+          source={{ html: buildVerseHtml(staticParts, fontSize, fontUrl) }}
+          style={{ width: '100%', height: webHeight }}
+          scrollEnabled={false}
+          onLoad={() => {
+            const js = `(function(){var done=${doneChars};var spans=document.querySelectorAll('span[data-start]');for(var i=0;i<spans.length;i++){var end=parseInt(spans[i].getAttribute('data-end'),10);if(end<=done)spans[i].classList.add('done');else spans[i].classList.remove('done');}})();true;`;
+            webViewRef.current?.injectJavaScript(js);
+          }}
+          onMessage={(e) => {
+            const msg = e.nativeEvent.data;
+            if (msg === 'marker') onPressMarker(surahNumber, aya);
+            if (msg.startsWith('height:')) {
+              const h = Number(msg.slice(7));
+              if (h > 0) setWebHeight(h);
+            }
+          }}
+        />
+      )}
     </View>
   );
 });
@@ -465,7 +604,7 @@ export function ReaderScreen({ navigation }: Props) {
     if (mode === 'thomn') {
       return selectedThomn ? getRangeSegments(selectedThomn) : [];
     }
-    return getSurahContent(surah).segments;
+    return getWarshSurahSegments(surah);
   }, [mode, surah, hizb, selectedRobo, selectedThomn]);
 
   const selectionEntries = useMemo(
@@ -892,6 +1031,7 @@ export function ReaderScreen({ navigation }: Props) {
                     segKey={segKey}
                     fontSize={fontSize}
                     fontFamily={quranFontFamily}
+                    quranFontKey={quranFontKey}
                     isPlaying={isPlaying}
                     progress={isPlaying ? playingProgress : 0}
                     onPressMarker={playVerse}
