@@ -39,6 +39,9 @@ import { MAX_FONT, MIN_FONT, useSettings, type ReaderMode } from '../theme/setti
 import { quranFontMap } from '../theme/fonts';
 import { colorizeRuns } from '../utils/tajweedColor';
 import { WebView } from 'react-native-webview';
+import { Asset } from 'expo-asset';
+import { ttfFonts } from '../theme/ttfFonts';
+import type { QuranFontKey } from '../theme/fonts';
 import { FIXED_LAYOUT_STYLE } from '../theme/layout';
 import { getAyahAudioUrls } from '../utils/recitations';
 
@@ -100,6 +103,7 @@ type VerseLineProps = {
   segKey: string;
   fontSize: number;
   fontFamily: string;
+  quranFontKey: string;
   isPlaying: boolean;
   progress: number;
   onPressMarker: (surahNumber: number, aya: number) => void;
@@ -199,7 +203,12 @@ function escapeHtml(s: string): string {
 function buildVerseHtml(
   parts: ColoredPart[],
   fontSize: number,
+  fontUrl: string | null,
 ): string {
+  const fontFace = fontUrl ? `@font-face { font-family: 'QuranFont'; src: url('${fontUrl}'); }` : '';
+  const fontFamily = fontUrl
+    ? "'QuranFont', serif"
+    : "'Geeza Pro','Noto Naskh Arabic','Droid Arabic Naskh','Tahoma','Arial',serif";
   let offset = 0;
   const body = parts
     .map((part) => {
@@ -215,8 +224,8 @@ function buildVerseHtml(
       return `<span ${data}>${s}</span>`;
     })
     .join('');
-  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
-    body { margin:0; padding:0; font-family: 'Geeza Pro','Noto Naskh Arabic','Droid Arabic Naskh','Tahoma','Arial',serif; font-size:${fontSize}px; line-height:${Math.round(fontSize * 2)}px; color:#1E2D25; text-align:right; direction:rtl; text-rendering:optimizeLegibility; font-feature-settings:"liga" 1, "calt" 1; -webkit-font-feature-settings:"liga" 1, "calt" 1; word-break:keep-all; overflow-wrap:break-word; }
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${fontFace}
+    body { margin:0; padding:0; font-family: ${fontFamily}; font-size:${fontSize}px; line-height:${Math.round(fontSize * 2)}px; color:#1E2D25; text-align:right; direction:rtl; text-rendering:optimizeLegibility; font-feature-settings:"liga" 1, "calt" 1; -webkit-font-feature-settings:"liga" 1, "calt" 1; word-break:keep-all; overflow-wrap:break-word; }
     .done { color:#C2410C !important; }
     .marker { color:#1F6F4A; font-weight:bold; cursor:pointer; }
     span { display:inline; }
@@ -238,6 +247,7 @@ const VerseLine = memo(function VerseLine({
   segKey,
   fontSize,
   fontFamily,
+  quranFontKey,
   isPlaying,
   progress,
   onPressMarker,
@@ -266,6 +276,25 @@ const VerseLine = memo(function VerseLine({
   );
   const [webHeight, setWebHeight] = useState(Math.max(fontSize * 2.4, 40));
   const webViewRef = useRef<WebView>(null);
+  const [fontUrl, setFontUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    const mod =
+      quranFontKey === 'cairo'
+        ? require('@expo-google-fonts/cairo/Cairo_400Regular.ttf')
+        : (ttfFonts as Record<string, any>)[quranFontKey];
+    if (!mod) return;
+    const asset = Asset.fromModule(mod);
+    asset
+      .downloadAsync()
+      .then(() => {
+        if (!cancelled) setFontUrl(asset.localUri ?? asset.uri);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [quranFontKey]);
   useEffect(() => {
     if (Platform.OS === 'web') return;
     const js = `(function(){var done=${doneChars};var spans=document.querySelectorAll('span[data-start]');for(var i=0;i<spans.length;i++){var end=parseInt(spans[i].getAttribute('data-end'),10);if(end<=done)spans[i].classList.add('done');else spans[i].classList.remove('done');}})();true;`;
@@ -319,7 +348,7 @@ const VerseLine = memo(function VerseLine({
         <WebView
           ref={webViewRef}
           originWhitelist={['*']}
-          source={{ html: buildVerseHtml(staticParts, fontSize) }}
+          source={{ html: buildVerseHtml(staticParts, fontSize, fontUrl) }}
           style={{ width: '100%', height: webHeight }}
           scrollEnabled={false}
           onLoad={() => {
@@ -1000,6 +1029,7 @@ export function ReaderScreen({ navigation }: Props) {
                     segKey={segKey}
                     fontSize={fontSize}
                     fontFamily={quranFontFamily}
+                    quranFontKey={quranFontKey}
                     isPlaying={isPlaying}
                     progress={isPlaying ? playingProgress : 0}
                     onPressMarker={playVerse}
