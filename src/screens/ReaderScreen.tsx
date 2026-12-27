@@ -348,6 +348,8 @@ const VerseLine = memo(function VerseLine({
         <WebView
           ref={webViewRef}
           originWhitelist={['*']}
+          allowFileAccess={true}
+          allowFileAccessFromFileURLs={true}
           source={{ html: buildVerseHtml(staticParts, fontSize, fontUrl) }}
           style={{ width: '100%', height: webHeight }}
           scrollEnabled={false}
