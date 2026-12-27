@@ -199,25 +199,27 @@ function escapeHtml(s: string): string {
 function buildVerseHtml(
   parts: ColoredPart[],
   fontSize: number,
-  _isPlaying: boolean,
 ): string {
+  let offset = 0;
   const body = parts
     .map((part) => {
       const s = escapeHtml(part.s);
+      const start = offset;
+      const end = offset + part.s.length;
+      offset = end;
+      const data = `data-start="${start}" data-end="${end}"`;
       if (part.marker) {
-        return `<span class="marker" onclick="window.ReactNativeWebView.postMessage('marker')">${s}</span>`;
+        return `<span class="marker" ${data} onclick="window.ReactNativeWebView.postMessage('marker')">${s}</span>`;
       }
-      if (part.done) return `<span class="done">${s}</span>`;
-      if (part.color) return `<span style="color:${part.color}">${s}</span>`;
-      return s;
+      if (part.color) return `<span style="color:${part.color}" ${data}>${s}</span>`;
+      return `<span ${data}>${s}</span>`;
     })
     .join('');
-  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700&display=swap" rel="stylesheet"><style>
-    body { margin:0; padding:0; font-family: 'Cairo','Amiri','Geeza Pro','Noto Naskh Arabic','Tahoma','Arial',serif; font-size:${fontSize}px; line-height:${Math.round(fontSize * 2)}px; color:#1E2D25; text-align:right; direction:rtl; text-rendering:optimizeLegibility; font-feature-settings:"liga" 1, "calt" 1; -webkit-font-feature-settings:"liga" 1, "calt" 1; word-break:keep-all; overflow-wrap:break-word; }
-    .done { color:#C2410C; }
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
+    body { margin:0; padding:0; font-family: 'Geeza Pro','Noto Naskh Arabic','Droid Arabic Naskh','Tahoma','Arial',serif; font-size:${fontSize}px; line-height:${Math.round(fontSize * 2)}px; color:#1E2D25; text-align:right; direction:rtl; text-rendering:optimizeLegibility; font-feature-settings:"liga" 1, "calt" 1; -webkit-font-feature-settings:"liga" 1, "calt" 1; word-break:keep-all; overflow-wrap:break-word; }
+    .done { color:#C2410C !important; }
     .marker { color:#1F6F4A; font-weight:bold; cursor:pointer; }
-        span { display: contents; }
-
+    span { display:inline; }
   </style></head><body>${body}<script>
     function postHeight(){ window.ReactNativeWebView && window.ReactNativeWebView.postMessage('height:' + document.body.scrollHeight); }
     window.addEventListener('load', postHeight);
@@ -256,7 +258,19 @@ const VerseLine = memo(function VerseLine({
     () => buildColoredParts(fullText, text.length, runs, doneChars, markerStart),
     [fullText, text.length, runs, doneChars, markerStart],
   );
+  // Static parts for the WebView: tajweed colors only, no audio highlight.
+  // This keeps the WebView from reloading on every progress tick.
+  const staticParts = useMemo(
+    () => buildColoredParts(fullText, text.length, runs, 0, markerStart),
+    [fullText, text.length, runs, markerStart],
+  );
   const [webHeight, setWebHeight] = useState(Math.max(fontSize * 2.4, 40));
+  const webViewRef = useRef<WebView>(null);
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const js = `(function(){var done=${doneChars};var spans=document.querySelectorAll('span[data-start]');for(var i=0;i<spans.length;i++){var end=parseInt(spans[i].getAttribute('data-end'),10);if(end<=done)spans[i].classList.add('done');else spans[i].classList.remove('done');}})();true;`;
+    webViewRef.current?.injectJavaScript(js);
+  }, [doneChars]);
 
   return (
     <View
@@ -303,10 +317,15 @@ const VerseLine = memo(function VerseLine({
         </Text>
       ) : (
         <WebView
+          ref={webViewRef}
           originWhitelist={['*']}
-          source={{ html: buildVerseHtml(parts, fontSize, isPlaying) }}
+          source={{ html: buildVerseHtml(staticParts, fontSize) }}
           style={{ width: '100%', height: webHeight }}
           scrollEnabled={false}
+          onLoad={() => {
+            const js = `(function(){var done=${doneChars};var spans=document.querySelectorAll('span[data-start]');for(var i=0;i<spans.length;i++){var end=parseInt(spans[i].getAttribute('data-end'),10);if(end<=done)spans[i].classList.add('done');else spans[i].classList.remove('done');}})();true;`;
+            webViewRef.current?.injectJavaScript(js);
+          }}
           onMessage={(e) => {
             const msg = e.nativeEvent.data;
             if (msg === 'marker') onPressMarker(surahNumber, aya);
