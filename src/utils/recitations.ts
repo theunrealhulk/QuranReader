@@ -3,29 +3,41 @@ import warshToHafs from '../data/warshToHafs.json';
 export type Reciter = {
   id: number;
   name: string;
+  nameAr?: string;
   subfolder: string;
   bitrate: string;
 };
 
 export const RECITATIONS_URL = 'https://everyayah.com/data/recitations.js';
-export const DEFAULT_RECITER_SUBFOLDER = 'Alafasy_128kbps';
+export const DEFAULT_RECITER_SUBFOLDER = 'warsh/warsh_Abdul_Basit_128kbps';
 
 // Shown until the list from everyayah.com is loaded, or when the request fails.
+// Warsh-only reciters on everyayah.com. Names are shown in Arabic.
+export const WARSH_RECITER_ARABIC_NAMES: Record<string, string> = {
+  'warsh/warsh_ibrahim_aldosary_128kbps': 'إبراهيم الدوسري',
+  'warsh/warsh_yassin_al_jazaery_64kbps': 'ياسين الجزري',
+  'warsh/warsh_Abdul_Basit_128kbps': 'عبد الباسط',
+};
+
 export const FALLBACK_RECITERS: Reciter[] = [
-  { id: 15, name: 'Alafasy', subfolder: 'Alafasy_128kbps', bitrate: '128kbps' },
-  { id: 14, name: 'Alafasy', subfolder: 'Alafasy_64kbps', bitrate: '64kbps' },
+  {
+    id: 1,
+    name: '(Warsh) Ibrahim Al-Dosary',
+    nameAr: 'إبراهيم الدوسري',
+    subfolder: 'warsh/warsh_ibrahim_aldosary_128kbps',
+    bitrate: '128kbps',
+  },
   {
     id: 2,
-    name: 'Abdul Basit Murattal',
-    subfolder: 'Abdul_Basit_Murattal_192kbps',
-    bitrate: '192kbps',
+    name: '(Warsh) Yassin Al-Jazaery',
+    nameAr: 'ياسين الجزري',
+    subfolder: 'warsh/warsh_yassin_al_jazaery_64kbps',
+    bitrate: '64kbps',
   },
-  { id: 20, name: 'Husary', subfolder: 'Husary_128kbps', bitrate: '128kbps' },
-  { id: 29, name: 'Maher Al Muaiqly', subfolder: 'MaherAlMuaiqly128kbps', bitrate: '128kbps' },
-  { id: 16, name: 'Ghamadi', subfolder: 'Ghamadi_40kbps', bitrate: '40kbps' },
   {
-    id: 62,
+    id: 3,
     name: '(Warsh) Abdul Basit',
+    nameAr: 'عبد الباسط',
     subfolder: 'warsh/warsh_Abdul_Basit_128kbps',
     bitrate: '128kbps',
   },
@@ -41,7 +53,8 @@ export function isWarshReciter(subfolder: string): boolean {
 }
 
 export function formatReciter(reciter: Reciter): string {
-  return reciter.bitrate ? `${reciter.name} (${reciter.bitrate})` : reciter.name;
+  const base = reciter.nameAr || reciter.name;
+  return reciter.bitrate ? `${base} (${reciter.bitrate})` : base;
 }
 
 function pad3(value: number): string {
@@ -77,6 +90,7 @@ export function parseRecitations(payload: unknown): Reciter[] {
     list.push({
       id: Number(key) || list.length + 1,
       name: entry.name,
+      nameAr: WARSH_RECITER_ARABIC_NAMES[entry.subfolder],
       subfolder: entry.subfolder,
       bitrate: typeof entry.bitrate === 'string' ? entry.bitrate : '',
     });
