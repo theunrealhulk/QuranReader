@@ -55,3 +55,52 @@ export function nextPrayerIndex(times: PrayerTime[], now: Date): number {
   );
   return index === -1 ? 0 : index;
 }
+
+export type NextPrayer = {
+  index: number;
+  // Whole minutes from now to the next prayer.
+  minutesLeft: number;
+};
+
+export function nextPrayer(times: PrayerTime[], now: Date): NextPrayer | null {
+  const index = nextPrayerIndex(times, now);
+  if (index < 0) return null;
+  const target = times[index].minutes;
+  if (target === null) return null;
+
+  const minutesNow = now.getHours() * 60 + now.getMinutes();
+  const diff = target - minutesNow;
+  // A negative difference means the prayer is tomorrow (Fajr after Isha).
+  return { index, minutesLeft: diff < 0 ? diff + 24 * 60 : diff };
+}
+
+function hoursText(hours: number): string {
+  if (hours === 1) return 'ساعة';
+  if (hours === 2) return 'ساعتان';
+  if (hours >= 3 && hours <= 10) return `${hours} ساعات`;
+  return `${hours} ساعة`;
+}
+
+function minutesText(minutes: number): string {
+  if (minutes === 1) return 'دقيقة';
+  if (minutes === 2) return 'دقيقتان';
+  if (minutes >= 3 && minutes <= 10) return `${minutes} دقائق`;
+  return `${minutes} دقيقة`;
+}
+
+// Arabic text for the time left before the next prayer.
+export function formatTimeLeft(prayerName: string, minutesLeft: number): string {
+  if (minutesLeft <= 0) return `حان وقت صلاة ${prayerName}`;
+
+  const hours = Math.floor(minutesLeft / 60);
+  const minutes = minutesLeft % 60;
+  let duration: string;
+  if (hours > 0 && minutes > 0) {
+    duration = `${hoursText(hours)} و${minutesText(minutes)}`;
+  } else if (hours > 0) {
+    duration = hoursText(hours);
+  } else {
+    duration = minutesText(minutes);
+  }
+  return `متبقي لصلاة ${prayerName}: ${duration}`;
+}

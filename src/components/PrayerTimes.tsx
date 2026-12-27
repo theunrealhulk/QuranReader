@@ -3,7 +3,8 @@ import { View, Text, Pressable, StyleSheet } from 'react-native';
 import * as Location from 'expo-location';
 import {
   emptyPrayerTimes,
-  nextPrayerIndex,
+  formatTimeLeft,
+  nextPrayer,
   parsePrayerTimes,
   type PrayerTime,
 } from '../utils/prayerTimes';
@@ -107,32 +108,45 @@ export function PrayerTimes() {
 
   const retry = () => setAttempt((count) => count + 1);
   const items = times ?? emptyPrayerTimes();
-  const activeIndex = times ? nextPrayerIndex(times, now) : -1;
+  const next = times ? nextPrayer(times, now) : null;
+  const activeIndex = next ? next.index : -1;
 
   return (
     <Pressable
       onPress={failed ? retry : undefined}
-      style={styles.row}
+      style={styles.container}
       accessibilityRole={failed ? 'button' : undefined}
       accessibilityLabel="مواقيت الصلاة"
     >
-      {items.map((item, index) => {
-        const active = index === activeIndex;
-        return (
-          <View key={item.name} style={[styles.card, active && styles.cardActive]}>
-            <Text style={[styles.name, active && styles.textActive]}>{item.name}</Text>
-            <Text style={[styles.time, active && styles.textActive]}>{item.time}</Text>
-          </View>
-        );
-      })}
+      <View style={styles.row}>
+        {items.map((item, index) => {
+          const active = index === activeIndex;
+          return (
+            <View key={item.name} style={[styles.card, active && styles.cardActive]}>
+              <Text style={[styles.name, active && styles.textActive]}>{item.name}</Text>
+              <Text style={[styles.time, active && styles.textActive]}>{item.time}</Text>
+            </View>
+          );
+        })}
+      </View>
+      {next && times ? (
+        <Text style={styles.remaining}>
+          {formatTimeLeft(times[next.index].name, next.minutesLeft)}
+        </Text>
+      ) : null}
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  row: {
+  container: {
     width: '100%',
     maxWidth: 328,
+    alignItems: 'center',
+    gap: 8,
+  },
+  row: {
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'stretch',
     gap: 6,
@@ -154,20 +168,28 @@ const styles = StyleSheet.create({
     borderColor: '#1F6F4A',
   },
   name: {
-    fontSize: 12,
-    lineHeight: 18,
+    fontSize: 13,
+    lineHeight: 19,
     color: '#1F6F4A',
     fontFamily: 'Cairo_600SemiBold',
     writingDirection: 'rtl',
     textAlign: 'center',
   },
   time: {
-    fontSize: 15,
-    lineHeight: 20,
+    fontSize: 17,
+    lineHeight: 22,
     color: '#183B2A',
     fontFamily: 'Cairo_700Bold',
   },
   textActive: {
     color: '#F6FAF7',
+  },
+  remaining: {
+    fontSize: 14,
+    lineHeight: 22,
+    color: '#1F6F4A',
+    fontFamily: 'Cairo_600SemiBold',
+    writingDirection: 'rtl',
+    textAlign: 'center',
   },
 });
