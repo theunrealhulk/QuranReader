@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { setAudioModeAsync, useAudioPlayer } from 'expo-audio';
 import { RootStackParamList } from '../navigation/RootNavigator';
 import { BackButton, headerStyles } from '../components/BackButton';
 import {
@@ -33,6 +34,7 @@ import {
 import { MAX_FONT, MIN_FONT, useSettings, type ReaderMode } from '../theme/settings';
 import { quranFontMap } from '../theme/fonts';
 import { FIXED_LAYOUT_STYLE } from '../theme/layout';
+import { getAyahAudioUrls } from '../utils/recitations';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Reader'>;
 
@@ -46,6 +48,13 @@ function getPinchDistance(touches: NativeTouchEvent['touches']) {
 
 type PickerKind = 'surah' | 'hizb' | 'robo' | 'thomn' | null;
 
+// Splits a verse line into the text and the ending ayah marker (﴿n﴾).
+function splitVerseLine(line: string) {
+  const match = line.match(/^(.*?)(﴿\s*(\d+)\s*﴾)\s*$/);
+  if (!match) return { text: line, marker: null, aya: null };
+  return { text: match[1], marker: match[2], aya: Number(match[3]) };
+}
+
 export function ReaderScreen({ navigation }: Props) {
   const {
     surah,
@@ -57,13 +66,56 @@ export function ReaderScreen({ navigation }: Props) {
     scrollOffset,
     hydrated,
     quranFontKey,
+    reciterSubfolder,
     setReaderSelection,
     setFontSize,
     setScrollOffset,
   } = useSettings();
   const [scrollEnabled, setScrollEnabled] = useState(true);
   const [picker, setPicker] = useState<PickerKind>(null);
+  const [playingKey, setPlayingKey] = useState<string | null>(null);
+  const player = useAudioPlayer();
+  const queueRef = useRef<{ key: string; urls: string[]; index: number } | null>(null);
   const quranFontFamily = quranFontMap[quranFontKey];
+
+  // Let the verse audio play on iOS when the silent switch is on.
+  useEffect(() => {
+    setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
+  }, []);
+
+  // Play the next file when a verse covers more than one Hafs ayah.
+  useEffect(() => {
+    const sub = player.addListener('playbackStatusUpdate', (status) => {
+      if (!status.didJustFinish) return;
+      const queue = queueRef.current;
+      if (!queue) return;
+      if (queue.index + 1 < queue.urls.length) {
+        queue.index += 1;
+        player.replace({ uri: queue.urls[queue.index] });
+        player.play();
+      } else {
+        queueRef.current = null;
+        setPlayingKey(null);
+      }
+    });
+    return () => sub.remove();
+  }, [player]);
+
+  const playVerse = (surahNumber: number, aya: number) => {
+    const key = `${surahNumber}:${aya}`;
+    if (playingKey === key && player.playing) {
+      player.pause();
+      queueRef.current = null;
+      setPlayingKey(null);
+      return;
+    }
+    const urls = getAyahAudioUrls(reciterSubfolder, surahNumber, aya);
+    if (urls.length === 0) return;
+    queueRef.current = { key, urls, index: 0 };
+    setPlayingKey(key);
+    player.replace({ uri: urls[0] });
+    player.play();
+  };
 
   const initialDistanceRef = useRef<number | null>(null);
   const initialFontSizeRef = useRef(fontSize);
@@ -364,14 +416,33 @@ export function ReaderScreen({ navigation }: Props) {
                   {BASMALAH}
                 </Text>
               ) : null}
-              <Text
-                style={[
-                  styles.quranText,
-                  { fontSize, lineHeight: Math.round(fontSize * 2), fontFamily: quranFontFamily },
-                ]}
-              >
-                {seg.text}
-              </Text>
+              <View style={styles.verses}>
+                {seg.text.split('\n').map((line, lineIndex) => {
+                const parsed = splitVerseLine(line);
+                const aya = parsed.aya ?? seg.firstAya + lineIndex;
+                const verseKey = `${seg.surahNumber}:${aya}`;
+                const isPlaying = playingKey === verseKey;
+                return (
+                  <Text
+                    key={`${seg.surahNumber}-${aya}-${lineIndex}`}
+                    style={[
+                      styles.quranText,
+                      { fontSize, lineHeight: Math.round(fontSize * 2), fontFamily: quranFontFamily },
+                    ]}
+                  >
+                    {parsed.text}
+                    {parsed.marker ? (
+                      <Text
+                        onPress={() => playVerse(seg.surahNumber, aya)}
+                        style={[styles.verseMarker, isPlaying && styles.verseMarkerActive]}
+                      >
+                        {parsed.marker}
+                      </Text>
+                    ) : null}
+                  </Text>
+                  );
+                })}
+              </View>
             </View>
           ))}
         </View>
@@ -455,6 +526,7 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingVertical: 6,
   },
+  verses: {},
   separator: {
     height: 1,
     backgroundColor: '#B7D3C3',
@@ -477,6 +549,14 @@ const styles = StyleSheet.create({
     textAlign: 'right',
     fontFamily: 'Cairo_400Regular',
     writingDirection: 'rtl',
+  },
+  verseMarker: {
+    color: '#1F6F4A',
+    fontFamily: 'Cairo_700Bold',
+  },
+  verseMarkerActive: {
+    color: '#C2410C',
+    backgroundColor: '#FEF3C7',
   },
   modalRoot: {
     flex: 1,

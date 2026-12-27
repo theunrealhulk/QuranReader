@@ -6,7 +6,9 @@
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "backgroundColor": "#F6FAF7",
-    "assetBundlePatterns": ["**/*"],
+    "assetBundlePatterns": [
+      "**/*"
+    ],
     "ios": {
       "supportsTablet": true
     },
@@ -22,7 +24,8 @@
         {
           "locationWhenInUsePermission": "يحتاج التطبيق إلى موقعك لتحديد اتجاه القبلة."
         }
-      ]
+      ],
+      "expo-audio"
     ]
   }
 }
