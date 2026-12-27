@@ -69,17 +69,17 @@ type VerseLineProps = {
 };
 
 type LineRange = { start: number; end: number };
-type OverlayPart = { s: string; done: boolean; marker: boolean };
+type TextPart = { s: string; done: boolean; marker: boolean };
 
 // Splits the full verse text into colored parts by wrapped line.
 // The color moves letter by letter, and only on the current wrapped line.
-function buildOverlayParts(
+function buildTextParts(
   fullText: string,
   ranges: LineRange[],
   doneChars: number,
   markerStart: number,
-): OverlayPart[] {
-  const parts: OverlayPart[] = [];
+): TextPart[] {
+  const parts: TextPart[] = [];
   const push = (from: number, to: number, done: boolean) => {
     if (to <= from) return;
     // Keep the ayah marker bold so the line breaks match the base text.
@@ -110,8 +110,9 @@ function buildOverlayParts(
   return parts;
 }
 
-// One verse line. While its audio plays, the text turns orange letter by
+// One verse line. While its audio plays, the text color changes letter by
 // letter from the right (reading start) up to the current audio position.
+// The text is drawn only once, so the layout never overlaps.
 const VerseLine = memo(function VerseLine({
   text,
   marker,
@@ -153,41 +154,36 @@ const VerseLine = memo(function VerseLine({
     [fullText],
   );
 
-  const showHighlight = isPlaying && progress > 0 && ranges.length > 0;
-  const parts = showHighlight
-    ? buildOverlayParts(fullText, ranges, progress * fullText.length, markerStart)
-    : [];
+  const doneChars =
+    isPlaying && progress > 0 && ranges.length > 0 ? progress * fullText.length : 0;
+  const parts = buildTextParts(fullText, ranges, doneChars, markerStart);
 
   return (
     <View style={styles.verseLine}>
       <Text style={textStyle} onTextLayout={handleTextLayout}>
-        {text}
-        {marker ? (
-          <Text
-            onPress={() => onPressMarker(surahNumber, aya)}
-            style={[styles.verseMarker, isPlaying && styles.verseMarkerActive]}
-          >
-            {marker}
-          </Text>
-        ) : null}
-      </Text>
-      {showHighlight ? (
-        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-          <Text style={[...textStyle, styles.highlightBase]}>
-            {parts.map((part, i) => (
+        {parts.map((part, i) => {
+          if (part.marker) {
+            return (
               <Text
                 key={i}
+                onPress={() => onPressMarker(surahNumber, aya)}
                 style={[
-                  part.marker && styles.verseMarker,
-                  part.done ? styles.highlightColor : styles.highlightHidden,
+                  styles.verseMarker,
+                  isPlaying && styles.verseMarkerActive,
+                  part.done && styles.highlightColor,
                 ]}
               >
                 {part.s}
               </Text>
-            ))}
-          </Text>
-        </View>
-      ) : null}
+            );
+          }
+          return (
+            <Text key={i} style={part.done ? styles.highlightColor : undefined}>
+              {part.s}
+            </Text>
+          );
+        })}
+      </Text>
     </View>
   );
 });
@@ -679,12 +675,6 @@ const styles = StyleSheet.create({
   verses: {},
   verseLine: {
     position: 'relative',
-  },
-  highlightBase: {
-    color: 'transparent',
-  },
-  highlightHidden: {
-    color: 'transparent',
   },
   highlightColor: {
     color: '#C2410C',
