@@ -4,33 +4,55 @@ import { quranFontMap, QuranFontKey } from './fonts';
 
 export type ReaderMode = 'surah' | 'hizb' | 'robo' | 'thomn';
 
-export type ReaderState = {
-  quranFontKey: QuranFontKey;
+// Each reading button on the Home screen has its own saved reading position.
+export type ReaderTrack = 'main' | 'daily' | 'hifz';
+
+export type ReaderProgress = {
   mode: ReaderMode;
   surah: string;
   juz: number;
   hizb: number;
   roboPos: number;
   thomnPos: number;
-  fontSize: number;
   scrollOffset: number;
+};
+
+export type ReaderState = {
+  quranFontKey: QuranFontKey;
+  fontSize: number;
+  activeTrack: ReaderTrack;
+  progress: Record<ReaderTrack, ReaderProgress>;
 };
 
 const STORAGE_KEY = 'quran-reader-state-v1';
 export const MIN_FONT = 18;
 export const MAX_FONT = 52;
 
+const TRACKS: ReaderTrack[] = ['main', 'daily', 'hifz'];
+const MODES: ReaderMode[] = ['surah', 'hizb', 'robo', 'thomn'];
+
 // Matches verse 1:1 (Al-Fatiha, juz 1, hizb 1, robo 1, thomn 1)
+function createDefaultProgress(): ReaderProgress {
+  return {
+    mode: 'surah',
+    surah: 'الفاتحة',
+    juz: 1,
+    hizb: 1,
+    roboPos: 1,
+    thomnPos: 1,
+    scrollOffset: 0,
+  };
+}
+
 const defaultState: ReaderState = {
   quranFontKey: 'cairo',
-  mode: 'surah',
-  surah: 'الفاتحة',
-  juz: 1,
-  hizb: 1,
-  roboPos: 1,
-  thomnPos: 1,
   fontSize: 24,
-  scrollOffset: 0,
+  activeTrack: 'main',
+  progress: {
+    main: createDefaultProgress(),
+    daily: createDefaultProgress(),
+    hifz: createDefaultProgress(),
+  },
 };
 
 function clampInt(value: unknown, min: number, max: number, fallback: number) {
@@ -56,19 +78,18 @@ function sanitizeFontKey(value: unknown): QuranFontKey {
   return key in quranFontMap ? (key as QuranFontKey) : defaultState.quranFontKey;
 }
 
-function sanitize(raw: Partial<ReaderState>): ReaderState {
-  const modes: ReaderMode[] = ['surah', 'hizb', 'robo', 'thomn'];
+function sanitizeProgress(raw: Partial<ReaderProgress> | undefined): ReaderProgress {
+  const fallback = createDefaultProgress();
+  if (!raw || typeof raw !== 'object') return fallback;
   // The old juz mode has no button now, so open the reader on the hizb instead.
   const rawMode = raw.mode === ('juz' as ReaderMode) ? 'hizb' : raw.mode;
   return {
-    quranFontKey: sanitizeFontKey(raw.quranFontKey),
-    mode: rawMode && modes.includes(rawMode) ? rawMode : defaultState.mode,
-    surah: typeof raw.surah === 'string' && raw.surah.length > 0 ? raw.surah : defaultState.surah,
-    juz: clampInt(raw.juz, 1, 30, defaultState.juz),
-    hizb: clampInt(raw.hizb, 1, 60, defaultState.hizb),
-    roboPos: clampInt(raw.roboPos, 1, 4, defaultState.roboPos),
-    thomnPos: clampInt(raw.thomnPos, 1, 8, defaultState.thomnPos),
-    fontSize: clampInt(raw.fontSize, MIN_FONT, MAX_FONT, defaultState.fontSize),
+    mode: rawMode && MODES.includes(rawMode) ? rawMode : fallback.mode,
+    surah: typeof raw.surah === 'string' && raw.surah.length > 0 ? raw.surah : fallback.surah,
+    juz: clampInt(raw.juz, 1, 30, fallback.juz),
+    hizb: clampInt(raw.hizb, 1, 60, fallback.hizb),
+    roboPos: clampInt(raw.roboPos, 1, 4, fallback.roboPos),
+    thomnPos: clampInt(raw.thomnPos, 1, 8, fallback.thomnPos),
     scrollOffset:
       typeof raw.scrollOffset === 'number' && Number.isFinite(raw.scrollOffset) && raw.scrollOffset >= 0
         ? raw.scrollOffset
@@ -76,11 +97,62 @@ function sanitize(raw: Partial<ReaderState>): ReaderState {
   };
 }
 
-type SettingsContextValue = ReaderState & {
+type StoredShape = Partial<ReaderProgress> & {
+  quranFontKey?: unknown;
+  fontSize?: unknown;
+  activeTrack?: unknown;
+  progress?: unknown;
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function sanitize(raw: StoredShape): ReaderState {
+  const base = {
+    quranFontKey: sanitizeFontKey(raw.quranFontKey),
+    fontSize: clampInt(raw.fontSize, MIN_FONT, MAX_FONT, defaultState.fontSize),
+  };
+
+  if (isRecord(raw.progress)) {
+    const storedTracks = raw.progress;
+    const progress = {} as Record<ReaderTrack, ReaderProgress>;
+    for (const track of TRACKS) {
+      const value = storedTracks[track];
+      progress[track] = sanitizeProgress(isRecord(value) ? (value as Partial<ReaderProgress>) : undefined);
+    }
+    return {
+      ...base,
+      activeTrack:
+        typeof raw.activeTrack === 'string' && TRACKS.includes(raw.activeTrack as ReaderTrack)
+          ? (raw.activeTrack as ReaderTrack)
+          : 'main',
+      progress,
+    };
+  }
+
+  // Old saved state has one reading position; keep it for the first button.
+  return {
+    ...base,
+    activeTrack: 'main',
+    progress: {
+      main: sanitizeProgress(raw),
+      daily: createDefaultProgress(),
+      hifz: createDefaultProgress(),
+    },
+  };
+}
+
+type SettingsContextValue = ReaderProgress & {
+  quranFontKey: QuranFontKey;
+  fontSize: number;
+  activeTrack: ReaderTrack;
+  tracks: Record<ReaderTrack, ReaderProgress>;
   hydrated: boolean;
+  setActiveTrack: (track: ReaderTrack) => void;
   setQuranFontKey: (key: QuranFontKey) => void;
   setReaderSelection: (
-    selection: Partial<Pick<ReaderState, 'mode' | 'surah' | 'juz' | 'hizb' | 'roboPos' | 'thomnPos'>>,
+    selection: Partial<Pick<ReaderProgress, 'mode' | 'surah' | 'juz' | 'hizb' | 'roboPos' | 'thomnPos'>>,
   ) => void;
   setFontSize: (size: number) => void;
   setScrollOffset: (offset: number) => void;
@@ -101,7 +173,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       try {
         const raw = await AsyncStorage.getItem(STORAGE_KEY);
         if (raw && alive) {
-          const merged = sanitize(JSON.parse(raw) as Partial<ReaderState>);
+          const merged = sanitize(JSON.parse(raw) as StoredShape);
           latest.current = merged;
           setState(merged);
         }
@@ -126,10 +198,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  const update = useCallback((patch: Partial<ReaderState>) => {
-    const next = { ...latest.current, ...patch };
-    latest.current = next;
-    setState(next);
+  const scheduleSave = useCallback(() => {
     if (!hydratedRef.current) return;
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => {
@@ -138,17 +207,48 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     }, 250);
   }, []);
 
-  const value = useMemo<SettingsContextValue>(
-    () => ({
-      ...state,
-      hydrated,
-      setQuranFontKey: (quranFontKey) => update({ quranFontKey }),
-      setReaderSelection: (selection) => update(selection),
-      setFontSize: (size) => update({ fontSize: Math.min(MAX_FONT, Math.max(MIN_FONT, Math.round(size))) }),
-      setScrollOffset: (scrollOffset) => update({ scrollOffset }),
-    }),
-    [state, hydrated, update],
+  const update = useCallback(
+    (change: (state: ReaderState) => ReaderState) => {
+      const next = change(latest.current);
+      latest.current = next;
+      setState(next);
+      scheduleSave();
+    },
+    [scheduleSave],
   );
+
+  const updateProgress = useCallback(
+    (change: (progress: ReaderProgress) => ReaderProgress) =>
+      update((current) => ({
+        ...current,
+        progress: {
+          ...current.progress,
+          [current.activeTrack]: change(current.progress[current.activeTrack]),
+        },
+      })),
+    [update],
+  );
+
+  const value = useMemo<SettingsContextValue>(() => {
+    const active = state.progress[state.activeTrack];
+    return {
+      ...active,
+      quranFontKey: state.quranFontKey,
+      fontSize: state.fontSize,
+      activeTrack: state.activeTrack,
+      tracks: state.progress,
+      hydrated,
+      setActiveTrack: (activeTrack) => update((current) => ({ ...current, activeTrack })),
+      setQuranFontKey: (quranFontKey) => update((current) => ({ ...current, quranFontKey })),
+      setReaderSelection: (selection) => updateProgress((progress) => ({ ...progress, ...selection })),
+      setFontSize: (size) =>
+        update((current) => ({
+          ...current,
+          fontSize: Math.min(MAX_FONT, Math.max(MIN_FONT, Math.round(size))),
+        })),
+      setScrollOffset: (scrollOffset) => updateProgress((progress) => ({ ...progress, scrollOffset })),
+    };
+  }, [state, hydrated, update, updateProgress]);
 
   return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>;
 }

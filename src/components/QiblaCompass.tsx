@@ -12,16 +12,70 @@ const LABELS: Record<Status, string> = {
   error: 'تعذر تحديد القبلة، اضغط للمحاولة',
 };
 
+// JavaScript weekday order: 0 is Sunday.
+const ARABIC_DAYS = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+
+const ARABIC_PLACE_FALLBACK = 'موقعك الحالي';
+const ARABIC_TEXT_PATTERN = /[\u0600-\u06FF]/;
+
+type ReverseGeocodeResponse = {
+  city?: unknown;
+  locality?: unknown;
+  principalSubdivision?: unknown;
+  countryName?: unknown;
+};
+
+function hasArabic(value: unknown): value is string {
+  return typeof value === 'string' && ARABIC_TEXT_PATTERN.test(value);
+}
+
+// Find the place name in Arabic. Try an online lookup first, then the device
+// geocoder if it returns an Arabic name, and use Arabic text as the fallback.
+async function findArabicPlace(latitude: number, longitude: number): Promise<string> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const url =
+      'https://api.bigdatacloud.net/data/reverse-geocode-client' +
+      `?latitude=${latitude}&longitude=${longitude}&localityLanguage=ar`;
+    const response = await fetch(url, { signal: controller.signal });
+    if (response.ok) {
+      const data = (await response.json()) as ReverseGeocodeResponse;
+      const candidates = [data.city, data.locality, data.principalSubdivision, data.countryName];
+      const arabic = candidates.find(hasArabic);
+      if (arabic) return arabic;
+    }
+  } catch {
+    // Offline or timeout: try the device geocoder.
+  } finally {
+    clearTimeout(timer);
+  }
+
+  try {
+    const addresses = await Location.reverseGeocodeAsync({ latitude, longitude });
+    const address = addresses[0];
+    const candidates = [address?.city, address?.subregion, address?.region, address?.country];
+    const arabic = candidates.find(hasArabic);
+    if (arabic) return arabic;
+  } catch {
+    // Ignore geocoder errors.
+  }
+
+  return ARABIC_PLACE_FALLBACK;
+}
+
 export function QiblaCompass() {
   const [status, setStatus] = useState<Status>('loading');
   const [bearing, setBearing] = useState<number | null>(null);
   const [heading, setHeading] = useState(0);
+  const [place, setPlace] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let alive = true;
     let subscription: Location.LocationSubscription | null = null;
     setStatus('loading');
+    setPlace(null);
 
     (async () => {
       try {
@@ -39,7 +93,8 @@ export function QiblaCompass() {
           accuracy: Location.Accuracy.Balanced,
         });
         if (!alive) return;
-        setBearing(qiblaBearing(position.coords.latitude, position.coords.longitude));
+        const { latitude, longitude } = position.coords;
+        setBearing(qiblaBearing(latitude, longitude));
 
         // trueHeading needs location permission; fall back to magnetic north.
         subscription = await Location.watchHeadingAsync((data) => {
@@ -52,6 +107,11 @@ export function QiblaCompass() {
           return;
         }
         setStatus('ready');
+
+        // Show the place name in Arabic.
+        const name = await findArabicPlace(latitude, longitude);
+        if (!alive) return;
+        setPlace(name);
       } catch {
         if (alive) setStatus('error');
       }
@@ -67,6 +127,8 @@ export function QiblaCompass() {
 
   const canRetry = status === 'denied' || status === 'error';
   const rotation = bearing === null ? 0 : bearing - heading;
+  const dayName = ARABIC_DAYS[new Date().getDay()];
+  const header = place ? `${dayName}، ${place}` : dayName;
 
   return (
     <Pressable
@@ -75,6 +137,7 @@ export function QiblaCompass() {
       accessibilityRole={canRetry ? 'button' : undefined}
       accessibilityLabel={LABELS[status]}
     >
+      <Text style={styles.header}>{header}</Text>
       <View style={styles.ring}>
         {status === 'ready' ? (
           <View style={[styles.needle, { transform: [{ rotate: `${rotation}deg` }] }]}>
@@ -94,6 +157,15 @@ const styles = StyleSheet.create({
   container: {
     alignItems: 'center',
     gap: 6,
+  },
+  header: {
+    fontSize: 28,
+    lineHeight: 42,
+    color: '#183B2A',
+    fontFamily: 'Cairo_600SemiBold',
+    writingDirection: 'rtl',
+    textAlign: 'center',
+    maxWidth: 300,
   },
   ring: {
     width: 64,
