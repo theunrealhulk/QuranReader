@@ -141,7 +141,7 @@ export function PrayerTimes() {
 const styles = StyleSheet.create({
   container: {
     width: '100%',
-    maxWidth: 328,
+    maxWidth: 344,
     alignItems: 'center',
     gap: 8,
   },
@@ -149,7 +149,7 @@ const styles = StyleSheet.create({
     width: '100%',
     flexDirection: 'row',
     alignItems: 'stretch',
-    gap: 6,
+    gap: 4,
   },
   card: {
     flex: 1,
@@ -160,7 +160,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 8,
-    paddingHorizontal: 2,
     gap: 2,
   },
   cardActive: {
@@ -168,16 +167,16 @@ const styles = StyleSheet.create({
     borderColor: '#1F6F4A',
   },
   name: {
-    fontSize: 13,
-    lineHeight: 19,
+    fontSize: 18,
+    lineHeight: 26,
     color: '#1F6F4A',
     fontFamily: 'Cairo_600SemiBold',
     writingDirection: 'rtl',
     textAlign: 'center',
   },
   time: {
-    fontSize: 17,
-    lineHeight: 22,
+    fontSize: 24,
+    lineHeight: 31,
     color: '#183B2A',
     fontFamily: 'Cairo_700Bold',
   },
@@ -185,8 +184,8 @@ const styles = StyleSheet.create({
     color: '#F6FAF7',
   },
   remaining: {
-    fontSize: 14,
-    lineHeight: 22,
+    fontSize: 20,
+    lineHeight: 31,
     color: '#1F6F4A',
     fontFamily: 'Cairo_600SemiBold',
     writingDirection: 'rtl',

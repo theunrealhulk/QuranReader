@@ -98,7 +98,6 @@ export function HomeScreen({ navigation }: Props) {
           <AppButton label="خروج" variant="danger" onPress={() => { /* Exit: on Android can use BackHandler; placeholder for now */ }} />
         </View>
 
-        <Text style={styles.version}>الإصدار 1.0</Text>
       </ScrollView>
     </SafeAreaView>
   );
@@ -137,7 +136,7 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 16,
+    paddingHorizontal: 8,
     paddingVertical: 16,
     gap: 16,
   },
@@ -214,11 +213,5 @@ const styles = StyleSheet.create({
   },
   trackButton: {
     width: 144,
-  },
-  version: {
-    marginTop: 4,
-    fontSize: 12,
-    color: '#9AB3A5',
-    fontFamily: 'Cairo_400Regular',
   },
 });
