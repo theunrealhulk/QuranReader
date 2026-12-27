@@ -212,8 +212,8 @@ function buildVerseHtml(
       return s;
     })
     .join('');
-  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
-    body { margin:0; padding:0; font-family: 'Cairo','Amiri',serif; font-size:${fontSize}px; line-height:${Math.round(fontSize * 2)}px; color:#1E2D25; text-align:right; direction:rtl; }
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700&display=swap" rel="stylesheet"><style>
+    body { margin:0; padding:0; font-family: 'Cairo','Amiri','Geeza Pro','Noto Naskh Arabic','Tahoma','Arial',serif; font-size:${fontSize}px; line-height:${Math.round(fontSize * 2)}px; color:#1E2D25; text-align:right; direction:rtl; text-rendering:optimizeLegibility; font-feature-settings:"liga" 1; }
     .done { color:#C2410C; }
     .marker { color:#1F6F4A; font-weight:bold; cursor:pointer; }
   </style></head><body>${body}<script>
