@@ -253,9 +253,12 @@ export function ReaderScreen({ navigation }: Props) {
   const [playingKey, setPlayingKey] = useState<string | null>(null);
   const [playingProgress, setPlayingProgress] = useState(0);
   const [playingAll, setPlayingAll] = useState(false);
+  const [restartVisible, setRestartVisible] = useState(false);
   // 100ms updates keep the reading highlight in sync with the audio.
   const player = useAudioPlayer(undefined, { updateInterval: 100 });
   const queueRef = useRef<{ entries: QueueEntry[]; index: number } | null>(null);
+  // Saved selection queue to continue after a verse the user taps while playing.
+  const interruptedRef = useRef<{ entries: QueueEntry[]; nextIndex: number } | null>(null);
   const quranFontFamily = quranFontMap[quranFontKey];
 
   // Let the verse audio play on iOS when the silent switch is on.
@@ -308,6 +311,22 @@ export function ReaderScreen({ navigation }: Props) {
         setPlayingProgress(0);
         return;
       }
+      // When the selection is playing (or was interrupted by a verse tap),
+      // remember to continue the selection after this verse.
+      const selectionEntries =
+        playingAll && queueRef.current
+          ? queueRef.current.entries
+          : interruptedRef.current?.entries;
+      if ((playingAll || restartVisible) && selectionEntries) {
+        let lastIndex = -1;
+        selectionEntries.forEach((entry, i) => {
+          if (entry.key === key) lastIndex = i;
+        });
+        if (lastIndex >= 0) {
+          interruptedRef.current = { entries: selectionEntries, nextIndex: lastIndex + 1 };
+          setRestartVisible(true);
+        }
+      }
       const entries = buildQueueEntries(reciterSubfolder, [{ surahNumber, aya }]);
       if (entries.length === 0) return;
       queueRef.current = { entries, index: 0 };
@@ -317,7 +336,7 @@ export function ReaderScreen({ navigation }: Props) {
       player.replace({ uri: entries[0].url });
       player.play();
     },
-    [playingKey, player, reciterSubfolder],
+    [playingKey, player, reciterSubfolder, playingAll, restartVisible],
   );
 
   const initialDistanceRef = useRef<number | null>(null);
@@ -407,6 +426,8 @@ export function ReaderScreen({ navigation }: Props) {
   };
 
   const applySync = (sync: ReturnType<typeof syncSelectionForVerse>, selectedMode: ReaderMode) => {
+    interruptedRef.current = null;
+    setRestartVisible(false);
     setReaderSelection({ ...sync, mode: selectedMode });
     resetScroll();
   };
@@ -426,6 +447,7 @@ export function ReaderScreen({ navigation }: Props) {
   }, [mode, surah, hizb, selectedRobo, selectedThomn]);
 
   // Play or pause the audio of all verses in the current selection.
+  // After a verse tap, continue the selection after that verse.
   const playSelection = useCallback(() => {
     if (playingAll && player.playing) {
       player.pause();
@@ -433,6 +455,21 @@ export function ReaderScreen({ navigation }: Props) {
       setPlayingKey(null);
       setPlayingAll(false);
       setPlayingProgress(0);
+      return;
+    }
+    if (interruptedRef.current) {
+      const { entries, nextIndex } = interruptedRef.current;
+      interruptedRef.current = null;
+      setRestartVisible(false);
+      if (entries.length === 0) return;
+      const startIndex = nextIndex < entries.length ? nextIndex : 0;
+      queueRef.current = { entries, index: startIndex };
+      const entry = entries[startIndex];
+      setPlayingKey(entry.key);
+      setPlayingAll(true);
+      setPlayingProgress(entry.fileIndex / entry.fileCount);
+      player.replace({ uri: entry.url });
+      player.play();
       return;
     }
     const entries = buildQueueEntries(reciterSubfolder, getSegmentVerses(segments));
@@ -445,22 +482,49 @@ export function ReaderScreen({ navigation }: Props) {
     player.play();
   }, [playingAll, player, reciterSubfolder, segments]);
 
+  // Start the whole selection again from its first verse.
+  const playFromStart = useCallback(() => {
+    interruptedRef.current = null;
+    setRestartVisible(false);
+    const entries = buildQueueEntries(reciterSubfolder, getSegmentVerses(segments));
+    if (entries.length === 0) return;
+    queueRef.current = { entries, index: 0 };
+    setPlayingKey(entries[0].key);
+    setPlayingAll(true);
+    setPlayingProgress(0);
+    player.replace({ uri: entries[0].url });
+    player.play();
+  }, [player, reciterSubfolder, segments]);
+
   const { width: winWidth, height: winHeight } = useWindowDimensions();
   const BUTTON_SIZE = 42;
+  const GROUP_GAP = 8;
   const [btnPos] = useState(() => new Animated.ValueXY({ x: 12, y: 79 }));
   const btnPosRef = useRef({ x: 12, y: 79 });
   const btnStartRef = useRef({ x: 12, y: 79 });
   const winRef = useRef({ w: winWidth, h: winHeight });
   winRef.current = { w: winWidth, h: winHeight };
+  const groupWidthRef = useRef(BUTTON_SIZE);
+  groupWidthRef.current = restartVisible ? BUTTON_SIZE * 2 + GROUP_GAP : BUTTON_SIZE;
   const playSelectionRef = useRef(playSelection);
   playSelectionRef.current = playSelection;
 
-  // Keep the floating button inside the screen: below the header and above the bottom edge.
+  // Keep the floating buttons inside the screen: below the header and above the bottom edge.
   const clampBtn = (x: number, y: number) => {
-    const maxX = Math.max(8, winRef.current.w - BUTTON_SIZE - 8);
+    const maxX = Math.max(8, winRef.current.w - groupWidthRef.current - 8);
     const maxY = Math.max(79, winRef.current.h - BUTTON_SIZE - 24);
     return { x: Math.min(Math.max(8, x), maxX), y: Math.min(Math.max(79, y), maxY) };
   };
+
+  // Move the buttons left when the restart button appears near the right edge.
+  useEffect(() => {
+    if (!restartVisible) return;
+    const next = clampBtn(btnPosRef.current.x, btnPosRef.current.y);
+    if (next.x !== btnPosRef.current.x || next.y !== btnPosRef.current.y) {
+      btnPosRef.current = next;
+      btnPos.setValue(next);
+    }
+  }, [restartVisible, btnPos]);
 
   // Drag the floating button with one finger. A tap (no move) plays or pauses.
   const panResponder = useRef(
@@ -670,28 +734,41 @@ export function ReaderScreen({ navigation }: Props) {
         <BackButton onPress={() => navigation.goBack()} />
       </View>
 
-      {/* Small floating button under the header buttons on the left: play all selected text.
-          Drag it with one finger. A tap plays or pauses. */}
+      {/* Small floating buttons under the header buttons on the left.
+          Play all selected text: tap to play or pause, drag to move.
+          The restart button appears beside it after a verse tap while playing. */}
       <Animated.View
-        style={[
-          styles.playAllBtn,
-          playingAll && styles.playAllBtnActive,
-          { transform: btnPos.getTranslateTransform() },
-        ]}
-        {...panResponder.panHandlers}
-        accessible
-        accessibilityRole="button"
-        accessibilityLabel={playingAll ? 'إيقاف تشغيل النص' : 'تشغيل النص المحدد'}
-        onAccessibilityTap={playSelection}
+        style={[styles.playAllGroup, { transform: btnPos.getTranslateTransform() }]}
+        pointerEvents="box-none"
       >
-        {playingAll ? (
-          <View style={styles.pauseIcon}>
-            <View style={styles.pauseBar} />
-            <View style={styles.pauseBar} />
-          </View>
-        ) : (
-          <View style={styles.playIcon} />
-        )}
+        <Animated.View
+          style={[styles.playAllBtn, playingAll && styles.playAllBtnActive]}
+          {...panResponder.panHandlers}
+          accessible
+          accessibilityRole="button"
+          accessibilityLabel={playingAll ? 'إيقاف تشغيل النص' : 'تشغيل النص المحدد'}
+          onAccessibilityTap={playSelection}
+        >
+          {playingAll ? (
+            <View style={styles.pauseIcon}>
+              <View style={styles.pauseBar} />
+              <View style={styles.pauseBar} />
+            </View>
+          ) : (
+            <View style={styles.playIcon} />
+          )}
+        </Animated.View>
+        {restartVisible ? (
+          <Pressable
+            style={styles.restartBtn}
+            onPress={playFromStart}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel="إعادة التشغيل من البداية"
+          >
+            <Text style={styles.restartIcon}>↻</Text>
+          </Pressable>
+        ) : null}
       </Animated.View>
 
       <ScrollView
@@ -845,17 +922,22 @@ const styles = StyleSheet.create({
   selectorValueActive: {
     color: '#145738',
   },
-  playAllBtn: {
+  playAllGroup: {
     position: 'absolute',
     top: 0,
     left: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    zIndex: 10,
+  },
+  playAllBtn: {
     width: 42,
     height: 42,
     borderRadius: 21,
     backgroundColor: '#1F6F4A',
     alignItems: 'center',
     justifyContent: 'center',
-    zIndex: 10,
     elevation: 4,
     shadowColor: '#000',
     shadowOpacity: 0.18,
@@ -864,6 +946,25 @@ const styles = StyleSheet.create({
   },
   playAllBtnActive: {
     backgroundColor: '#C2410C',
+  },
+  restartBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: '#1F6F4A',
+    alignItems: 'center',
+    justifyContent: 'center',
+    elevation: 4,
+    shadowColor: '#000',
+    shadowOpacity: 0.18,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 3 },
+  },
+  restartIcon: {
+    color: '#FFFFFF',
+    fontSize: 24,
+    lineHeight: 28,
+    fontWeight: '700',
   },
   playIcon: {
     width: 0,
