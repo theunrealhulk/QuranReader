@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -7,11 +7,39 @@ import { AppButton } from '../components/AppButton';
 import { QiblaCompass } from '../components/QiblaCompass';
 import { FIXED_LAYOUT_STYLE } from '../theme/layout';
 import { useSettings, type ReaderTrack } from '../theme/settings';
+import { getCalendarDates, type CalendarDate } from '../utils/dates';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Home'>;
 
+function CalendarCard({ day, month }: CalendarDate) {
+  return (
+    <View style={styles.dateCard}>
+      <Text style={styles.dateDay}>{day}</Text>
+      <Text style={styles.dateMonth}>{month}</Text>
+    </View>
+  );
+}
+
 export function HomeScreen({ navigation }: Props) {
   const { setActiveTrack } = useSettings();
+  const [today, setToday] = useState(() => new Date());
+
+  // Refresh the dates when a new day starts.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    const schedule = () => {
+      const now = new Date();
+      const nextDay = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+      timer = setTimeout(() => {
+        setToday(new Date());
+        schedule();
+      }, nextDay.getTime() - now.getTime() + 1000);
+    };
+    schedule();
+    return () => clearTimeout(timer);
+  }, []);
+
+  const { gregorian, hijri } = getCalendarDates(today);
 
   // Open the reader on the track of the button; each track keeps its own position.
   const openReader = (track: ReaderTrack) => {
@@ -31,8 +59,12 @@ export function HomeScreen({ navigation }: Props) {
       >
         <QiblaCompass />
 
-        <View style={styles.logo}>
-          <Text style={styles.logoGlyph}>ق</Text>
+        <View style={styles.dateRow}>
+          <CalendarCard day={gregorian.day} month={gregorian.month} />
+          <View style={styles.logo}>
+            <Text style={styles.logoGlyph}>ق</Text>
+          </View>
+          <CalendarCard day={hijri.day} month={hijri.month} />
         </View>
 
         <View style={styles.titleBlock}>
@@ -101,9 +133,41 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 32,
+    paddingHorizontal: 16,
     paddingVertical: 16,
     gap: 16,
+  },
+  dateRow: {
+    width: '100%',
+    maxWidth: 328,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  dateCard: {
+    width: 96,
+    height: 96,
+    borderRadius: 28,
+    borderWidth: 2,
+    borderColor: '#1F6F4A',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+    gap: 2,
+  },
+  dateDay: {
+    fontSize: 32,
+    lineHeight: 38,
+    color: '#183B2A',
+    fontFamily: 'Cairo_700Bold',
+  },
+  dateMonth: {
+    fontSize: 12,
+    lineHeight: 17,
+    color: '#1F6F4A',
+    fontFamily: 'Cairo_600SemiBold',
+    writingDirection: 'rtl',
+    textAlign: 'center',
   },
   logo: {
     width: 96,
