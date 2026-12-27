@@ -243,8 +243,14 @@ const VerseLine = memo(function VerseLine({
 }: VerseLineProps) {
   const fullText = marker ? `${text}${marker}` : text;
   const markerStart = text.length;
-  const doneChars =
-    isPlaying && progress > 0 ? progress * fullText.length : 0;
+  const rawDone = isPlaying && progress > 0 ? progress * fullText.length : 0;
+  let doneChars = rawDone;
+  if (doneChars > 0) {
+    let d = Math.ceil(doneChars);
+    const isMark = /[\u064B-\u065F\u0670\u06D6-\u06ED\u08F0-\u08F3\u0653\u0654\u0655\u0656\u0657\u0658\u0659\u065A\u06E1]/;
+    while (d < fullText.length && isMark.test(fullText[d])) d++;
+    doneChars = d;
+  }
   const runs = useMemo(() => colorizeRuns(text), [text]);
   const parts = useMemo(
     () => buildColoredParts(fullText, text.length, runs, doneChars, markerStart),
