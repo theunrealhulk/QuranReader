@@ -11,6 +11,7 @@ import {
   FALLBACK_RECITERS,
   fetchReciters,
   formatReciter,
+  isWarshReciter,
   type Reciter,
 } from '../utils/recitations';
 
@@ -119,18 +120,26 @@ export function SettingsScreen({ navigation }: Props) {
   const [autoPlay, setAutoPlay] = useState(true);
   const previewFontFamily = quranFontMap[quranFontKey];
 
-  // Read the reciter list from everyayah.com; keep the fallback list on failure.
+  // Read the reciter list from everyayah.com; keep only Warsh reciters.
   useEffect(() => {
     let alive = true;
     fetchReciters()
       .then((list) => {
-        if (alive) setReciters(list);
+        const warsh = list.filter((r) => isWarshReciter(r.subfolder));
+        if (alive && warsh.length > 0) setReciters(warsh);
       })
       .catch(() => {});
     return () => {
       alive = false;
     };
   }, []);
+
+  // If the saved reciter is not a Warsh one, switch to the first Warsh reciter.
+  useEffect(() => {
+    if (reciters.length > 0 && !isWarshReciter(reciterSubfolder)) {
+      setReciterSubfolder(reciters[0].subfolder);
+    }
+  }, [reciters, reciterSubfolder, setReciterSubfolder]);
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
