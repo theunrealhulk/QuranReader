@@ -15,8 +15,53 @@ const LABELS: Record<Status, string> = {
 // JavaScript weekday order: 0 is Sunday.
 const ARABIC_DAYS = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 
-function formatCoords(latitude: number, longitude: number) {
-  return `${latitude.toFixed(2)}, ${longitude.toFixed(2)}`;
+const ARABIC_PLACE_FALLBACK = 'موقعك الحالي';
+const ARABIC_TEXT_PATTERN = /[\u0600-\u06FF]/;
+
+type ReverseGeocodeResponse = {
+  city?: unknown;
+  locality?: unknown;
+  principalSubdivision?: unknown;
+  countryName?: unknown;
+};
+
+function hasArabic(value: unknown): value is string {
+  return typeof value === 'string' && ARABIC_TEXT_PATTERN.test(value);
+}
+
+// Find the place name in Arabic. Try an online lookup first, then the device
+// geocoder if it returns an Arabic name, and use Arabic text as the fallback.
+async function findArabicPlace(latitude: number, longitude: number): Promise<string> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const url =
+      'https://api.bigdatacloud.net/data/reverse-geocode-client' +
+      `?latitude=${latitude}&longitude=${longitude}&localityLanguage=ar`;
+    const response = await fetch(url, { signal: controller.signal });
+    if (response.ok) {
+      const data = (await response.json()) as ReverseGeocodeResponse;
+      const candidates = [data.city, data.locality, data.principalSubdivision, data.countryName];
+      const arabic = candidates.find(hasArabic);
+      if (arabic) return arabic;
+    }
+  } catch {
+    // Offline or timeout: try the device geocoder.
+  } finally {
+    clearTimeout(timer);
+  }
+
+  try {
+    const addresses = await Location.reverseGeocodeAsync({ latitude, longitude });
+    const address = addresses[0];
+    const candidates = [address?.city, address?.subregion, address?.region, address?.country];
+    const arabic = candidates.find(hasArabic);
+    if (arabic) return arabic;
+  } catch {
+    // Ignore geocoder errors.
+  }
+
+  return ARABIC_PLACE_FALLBACK;
 }
 
 export function QiblaCompass() {
@@ -63,16 +108,10 @@ export function QiblaCompass() {
         }
         setStatus('ready');
 
-        // Find the place name. Show coordinates if the lookup fails.
-        try {
-          const addresses = await Location.reverseGeocodeAsync({ latitude, longitude });
-          if (!alive) return;
-          const address = addresses[0];
-          const name = address?.city || address?.subregion || address?.region || address?.country;
-          setPlace(name || formatCoords(latitude, longitude));
-        } catch {
-          if (alive) setPlace(formatCoords(latitude, longitude));
-        }
+        // Show the place name in Arabic.
+        const name = await findArabicPlace(latitude, longitude);
+        if (!alive) return;
+        setPlace(name);
       } catch {
         if (alive) setStatus('error');
       }
@@ -120,12 +159,13 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   header: {
-    fontSize: 14,
+    fontSize: 28,
+    lineHeight: 42,
     color: '#183B2A',
     fontFamily: 'Cairo_600SemiBold',
     writingDirection: 'rtl',
     textAlign: 'center',
-    maxWidth: 280,
+    maxWidth: 300,
   },
   ring: {
     width: 64,
