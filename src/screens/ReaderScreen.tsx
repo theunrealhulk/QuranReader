@@ -95,11 +95,13 @@ type VerseLineProps = {
   marker: string | null;
   surahNumber: number;
   aya: number;
+  segKey: string;
   fontSize: number;
   fontFamily: string;
   isPlaying: boolean;
   progress: number;
   onPressMarker: (surahNumber: number, aya: number) => void;
+  onLineLayout: (key: string, segKey: string, y: number, height: number) => void;
 };
 
 type LineRange = { start: number; end: number };
@@ -152,11 +154,13 @@ const VerseLine = memo(function VerseLine({
   marker,
   surahNumber,
   aya,
+  segKey,
   fontSize,
   fontFamily,
   isPlaying,
   progress,
   onPressMarker,
+  onLineLayout,
 }: VerseLineProps) {
   const fullText = marker ? `${text}${marker}` : text;
   const markerStart = text.length;
@@ -193,7 +197,13 @@ const VerseLine = memo(function VerseLine({
   const parts = buildTextParts(fullText, ranges, doneChars, markerStart);
 
   return (
-    <View style={styles.verseLine}>
+    <View
+      style={styles.verseLine}
+      onLayout={(e) => {
+        const { y, height } = e.nativeEvent.layout;
+        onLineLayout(`${surahNumber}:${aya}`, segKey, y, height);
+      }}
+    >
       <Text style={textStyle} onTextLayout={handleTextLayout}>
         {parts.map((part, i) => {
           if (part.marker) {
@@ -316,6 +326,43 @@ export function ReaderScreen({ navigation }: Props) {
   const scrollOffsetRef = useRef(scrollOffset);
   const restoredRef = useRef(false);
   const pendingRestoreYRef = useRef<number | null>(null);
+
+  // Layout of each verse line in the scroll content, to auto-scroll to the playing verse.
+  const layoutRef = useRef<{
+    cardY: number;
+    segments: Record<string, { y: number; versesY: number }>;
+    lines: Record<string, { segKey: string; y: number; height: number }>;
+  }>({ cardY: 0, segments: {}, lines: {} });
+  const viewportHRef = useRef(0);
+
+  const handleLineLayout = useCallback((key: string, segKey: string, y: number, height: number) => {
+    layoutRef.current.lines[key] = { segKey, y, height };
+  }, []);
+
+  // Bring the playing verse to the middle of the screen when it is not fully visible.
+  const scrollToVerse = (key: string) => {
+    const { cardY, segments, lines } = layoutRef.current;
+    const line = lines[key];
+    const seg = line ? segments[line.segKey] : undefined;
+    const viewH = viewportHRef.current;
+    if (!line || !seg || viewH <= 0) return;
+    const top = cardY + seg.y + seg.versesY + line.y;
+    const bottom = top + line.height;
+    const visibleTop = scrollOffsetRef.current;
+    const visibleBottom = visibleTop + viewH;
+    const margin = 16;
+    if (top >= visibleTop + margin && bottom <= visibleBottom - margin) return;
+    const target = Math.max(0, top - Math.max(margin, (viewH - line.height) / 2));
+    scrollRef.current?.scrollTo({ y: target, animated: true });
+    scrollOffsetRef.current = target;
+  };
+
+  // Keep the playing verse on screen. Scroll when the playing verse changes.
+  useEffect(() => {
+    if (!playingKey) return;
+    const id = requestAnimationFrame(() => scrollToVerse(playingKey));
+    return () => cancelAnimationFrame(id);
+  }, [playingKey]);
 
   const commitScroll = () => setScrollOffset(scrollOffsetRef.current);
 
@@ -653,6 +700,9 @@ export function ReaderScreen({ navigation }: Props) {
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
         scrollEnabled={scrollEnabled}
+        onLayout={(e) => {
+          viewportHRef.current = e.nativeEvent.layout.height;
+        }}
         onContentSizeChange={handleContentSizeChange}
         onScroll={(e) => {
           scrollOffsetRef.current = e.nativeEvent.contentOffset.y;
@@ -662,14 +712,28 @@ export function ReaderScreen({ navigation }: Props) {
       >
         <View
           style={styles.textCard}
+          onLayout={(e) => {
+            layoutRef.current.cardY = e.nativeEvent.layout.y;
+          }}
           onTouchStart={handleTouchStart}
           onTouchMove={handleTouchMove}
           onTouchEnd={handleTouchEnd}
           onTouchCancel={handleTouchEnd}
         >
           <Text style={styles.zoomHint}>قرّب إصبعين للتكبير / التصغير</Text>
-          {segments.map((seg, index) => (
-            <View key={`${seg.surahNumber}-${seg.firstAya}-${index}`} style={styles.segment}>
+          {segments.map((seg, index) => {
+            const segKey = `${seg.surahNumber}-${seg.firstAya}-${index}`;
+            return (
+            <View
+              key={segKey}
+              style={styles.segment}
+              onLayout={(e) => {
+                layoutRef.current.segments[segKey] = {
+                  ...(layoutRef.current.segments[segKey] ?? { versesY: 0 }),
+                  y: e.nativeEvent.layout.y,
+                };
+              }}
+            >
               {index > 0 ? <View style={styles.separator} /> : null}
               {index > 0 ? (
                 <Text
@@ -699,7 +763,15 @@ export function ReaderScreen({ navigation }: Props) {
                   {BASMALAH}
                 </Text>
               ) : null}
-              <View style={styles.verses}>
+              <View
+                style={styles.verses}
+                onLayout={(e) => {
+                  layoutRef.current.segments[segKey] = {
+                    ...(layoutRef.current.segments[segKey] ?? { y: 0 }),
+                    versesY: e.nativeEvent.layout.y,
+                  };
+                }}
+              >
                 {seg.text.split('\n').map((line, lineIndex) => {
                 const parsed = splitVerseLine(line);
                 const aya = parsed.aya ?? seg.firstAya + lineIndex;
@@ -712,17 +784,20 @@ export function ReaderScreen({ navigation }: Props) {
                     marker={parsed.marker}
                     surahNumber={seg.surahNumber}
                     aya={aya}
+                    segKey={segKey}
                     fontSize={fontSize}
                     fontFamily={quranFontFamily}
                     isPlaying={isPlaying}
                     progress={isPlaying ? playingProgress : 0}
                     onPressMarker={playVerse}
+                    onLineLayout={handleLineLayout}
                   />
                 );
                 })}
               </View>
             </View>
-          ))}
+            );
+          })}
         </View>
       </ScrollView>
 
