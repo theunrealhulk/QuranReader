@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -55,6 +55,63 @@ function splitVerseLine(line: string) {
   return { text: match[1], marker: match[2], aya: Number(match[3]) };
 }
 
+type VerseLineProps = {
+  text: string;
+  marker: string | null;
+  surahNumber: number;
+  aya: number;
+  fontSize: number;
+  fontFamily: string;
+  isPlaying: boolean;
+  progress: number;
+  onPressMarker: (surahNumber: number, aya: number) => void;
+};
+
+// One verse line. While its audio plays, a colored copy of the text is shown
+// from the right (reading start) up to the current audio progress.
+const VerseLine = memo(function VerseLine({
+  text,
+  marker,
+  surahNumber,
+  aya,
+  fontSize,
+  fontFamily,
+  isPlaying,
+  progress,
+  onPressMarker,
+}: VerseLineProps) {
+  const [width, setWidth] = useState(0);
+  const textStyle = [
+    styles.quranText,
+    { fontSize, lineHeight: Math.round(fontSize * 2), fontFamily },
+  ];
+  const showHighlight = isPlaying && progress > 0 && width > 0;
+
+  return (
+    <View style={styles.verseLine} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
+      <Text style={textStyle}>
+        {text}
+        {marker ? (
+          <Text
+            onPress={() => onPressMarker(surahNumber, aya)}
+            style={[styles.verseMarker, isPlaying && styles.verseMarkerActive]}
+          >
+            {marker}
+          </Text>
+        ) : null}
+      </Text>
+      {showHighlight ? (
+        <View pointerEvents="none" style={[styles.highlightClip, { width: width * progress }]}>
+          <Text style={[...textStyle, styles.highlightText, { width }]}>
+            {text}
+            {marker ? <Text style={[styles.verseMarker, styles.highlightColor]}>{marker}</Text> : null}
+          </Text>
+        </View>
+      ) : null}
+    </View>
+  );
+});
+
 export function ReaderScreen({ navigation }: Props) {
   const {
     surah,
@@ -74,7 +131,9 @@ export function ReaderScreen({ navigation }: Props) {
   const [scrollEnabled, setScrollEnabled] = useState(true);
   const [picker, setPicker] = useState<PickerKind>(null);
   const [playingKey, setPlayingKey] = useState<string | null>(null);
-  const player = useAudioPlayer();
+  const [playingProgress, setPlayingProgress] = useState(0);
+  // 100ms updates keep the reading highlight in sync with the audio.
+  const player = useAudioPlayer(undefined, { updateInterval: 100 });
   const queueRef = useRef<{ key: string; urls: string[]; index: number } | null>(null);
   const quranFontFamily = quranFontMap[quranFontKey];
 
@@ -83,39 +142,55 @@ export function ReaderScreen({ navigation }: Props) {
     setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
   }, []);
 
-  // Play the next file when a verse covers more than one Hafs ayah.
+  // Play the next file when a verse covers more than one Hafs ayah,
+  // and move the reading highlight with the audio position.
   useEffect(() => {
     const sub = player.addListener('playbackStatusUpdate', (status) => {
-      if (!status.didJustFinish) return;
       const queue = queueRef.current;
       if (!queue) return;
-      if (queue.index + 1 < queue.urls.length) {
-        queue.index += 1;
-        player.replace({ uri: queue.urls[queue.index] });
-        player.play();
-      } else {
-        queueRef.current = null;
-        setPlayingKey(null);
+      if (status.didJustFinish) {
+        if (queue.index + 1 < queue.urls.length) {
+          queue.index += 1;
+          setPlayingProgress(queue.index / queue.urls.length);
+          player.replace({ uri: queue.urls[queue.index] });
+          player.play();
+        } else {
+          queueRef.current = null;
+          setPlayingKey(null);
+          setPlayingProgress(0);
+        }
+        return;
       }
+      // Hold the highlight while there is no sound (loading, paused, buffering).
+      if (!status.playing) return;
+      const fileRatio =
+        status.duration > 0 ? Math.min(1, status.currentTime / status.duration) : 0;
+      const ratio = (queue.index + fileRatio) / queue.urls.length;
+      setPlayingProgress(Math.min(1, Math.max(0, ratio)));
     });
     return () => sub.remove();
   }, [player]);
 
-  const playVerse = (surahNumber: number, aya: number) => {
-    const key = `${surahNumber}:${aya}`;
-    if (playingKey === key && player.playing) {
-      player.pause();
-      queueRef.current = null;
-      setPlayingKey(null);
-      return;
-    }
-    const urls = getAyahAudioUrls(reciterSubfolder, surahNumber, aya);
-    if (urls.length === 0) return;
-    queueRef.current = { key, urls, index: 0 };
-    setPlayingKey(key);
-    player.replace({ uri: urls[0] });
-    player.play();
-  };
+  const playVerse = useCallback(
+    (surahNumber: number, aya: number) => {
+      const key = `${surahNumber}:${aya}`;
+      if (playingKey === key && player.playing) {
+        player.pause();
+        queueRef.current = null;
+        setPlayingKey(null);
+        setPlayingProgress(0);
+        return;
+      }
+      const urls = getAyahAudioUrls(reciterSubfolder, surahNumber, aya);
+      if (urls.length === 0) return;
+      queueRef.current = { key, urls, index: 0 };
+      setPlayingKey(key);
+      setPlayingProgress(0);
+      player.replace({ uri: urls[0] });
+      player.play();
+    },
+    [playingKey, player, reciterSubfolder],
+  );
 
   const initialDistanceRef = useRef<number | null>(null);
   const initialFontSizeRef = useRef(fontSize);
@@ -420,27 +495,22 @@ export function ReaderScreen({ navigation }: Props) {
                 {seg.text.split('\n').map((line, lineIndex) => {
                 const parsed = splitVerseLine(line);
                 const aya = parsed.aya ?? seg.firstAya + lineIndex;
-                const verseKey = `${seg.surahNumber}:${aya}`;
+                                const verseKey = `${seg.surahNumber}:${aya}`;
                 const isPlaying = playingKey === verseKey;
                 return (
-                  <Text
+                  <VerseLine
                     key={`${seg.surahNumber}-${aya}-${lineIndex}`}
-                    style={[
-                      styles.quranText,
-                      { fontSize, lineHeight: Math.round(fontSize * 2), fontFamily: quranFontFamily },
-                    ]}
-                  >
-                    {parsed.text}
-                    {parsed.marker ? (
-                      <Text
-                        onPress={() => playVerse(seg.surahNumber, aya)}
-                        style={[styles.verseMarker, isPlaying && styles.verseMarkerActive]}
-                      >
-                        {parsed.marker}
-                      </Text>
-                    ) : null}
-                  </Text>
-                  );
+                    text={parsed.text}
+                    marker={parsed.marker}
+                    surahNumber={seg.surahNumber}
+                    aya={aya}
+                    fontSize={fontSize}
+                    fontFamily={quranFontFamily}
+                    isPlaying={isPlaying}
+                    progress={isPlaying ? playingProgress : 0}
+                    onPressMarker={playVerse}
+                  />
+                );
                 })}
               </View>
             </View>
@@ -527,6 +597,25 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   verses: {},
+  verseLine: {
+    position: 'relative',
+  },
+  highlightClip: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    right: 0,
+    overflow: 'hidden',
+  },
+  highlightText: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    color: '#C2410C',
+  },
+  highlightColor: {
+    color: '#C2410C',
+  },
   separator: {
     height: 1,
     backgroundColor: '#B7D3C3',
