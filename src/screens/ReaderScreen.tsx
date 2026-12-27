@@ -274,6 +274,15 @@ export function ReaderScreen({ navigation }: Props) {
     const sub = player.addListener('playbackStatusUpdate', (status) => {
       const queue = queueRef.current;
       if (!queue) return;
+      // A missing or broken audio file (e.g. 404) must not replay the
+      // previous verse: stop and reset the playing state instead.
+      if (status.error) {
+        queueRef.current = null;
+        setPlayingKey(null);
+        setPlayingAll(false);
+        setPlayingProgress(0);
+        return;
+      }
       const entry = queue.entries[queue.index];
       if (!entry) return;
       if (status.didJustFinish) {
