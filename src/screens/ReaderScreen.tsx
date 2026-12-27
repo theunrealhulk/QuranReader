@@ -259,6 +259,8 @@ export function ReaderScreen({ navigation }: Props) {
   const queueRef = useRef<{ entries: QueueEntry[]; index: number } | null>(null);
   // Saved selection queue to continue after a verse the user taps while playing.
   const interruptedRef = useRef<{ entries: QueueEntry[]; nextIndex: number } | null>(null);
+  // Entries of the whole current selection, used when a verse playback ends.
+  const selectionEntriesRef = useRef<QueueEntry[]>([]);
   const quranFontFamily = quranFontMap[quranFontKey];
 
   // Let the verse audio play on iOS when the silent switch is on.
@@ -283,6 +285,17 @@ export function ReaderScreen({ navigation }: Props) {
           player.replace({ uri: next.url });
           player.play();
         } else {
+          // The verse ended. Show the restart button beside play, and let the
+          // play button continue the selection after this verse.
+          const selectionEntries = selectionEntriesRef.current;
+          let lastIndex = -1;
+          selectionEntries.forEach((e, i) => {
+            if (e.key === entry.key) lastIndex = i;
+          });
+          if (lastIndex >= 0) {
+            interruptedRef.current = { entries: selectionEntries, nextIndex: lastIndex + 1 };
+            setRestartVisible(true);
+          }
           queueRef.current = null;
           setPlayingKey(null);
           setPlayingAll(false);
@@ -445,6 +458,12 @@ export function ReaderScreen({ navigation }: Props) {
     }
     return getSurahContent(surah).segments;
   }, [mode, surah, hizb, selectedRobo, selectedThomn]);
+
+  const selectionEntries = useMemo(
+    () => buildQueueEntries(reciterSubfolder, getSegmentVerses(segments)),
+    [reciterSubfolder, segments],
+  );
+  selectionEntriesRef.current = selectionEntries;
 
   // Play or pause the audio of all verses in the current selection.
   // After a verse tap, continue the selection after that verse.
