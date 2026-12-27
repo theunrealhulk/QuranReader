@@ -24,8 +24,7 @@ import {
   BASMALAH,
   surahs,
   hizbItems,
-  getSurahContent,
-  getSurahSegments,
+  getWarshSurahSegments,
   getRangeSegments,
   getRobosForHizb,
   getThomnsForHizb,
@@ -37,6 +36,7 @@ import {
 } from '../data/quran';
 import { MAX_FONT, MIN_FONT, useSettings, type ReaderMode } from '../theme/settings';
 import { quranFontMap } from '../theme/fonts';
+import { colorizeRuns } from '../utils/tajweedColor';
 import { FIXED_LAYOUT_STYLE } from '../theme/layout';
 import { getAyahAudioUrls } from '../utils/recitations';
 
@@ -146,6 +146,47 @@ function buildTextParts(
   return parts;
 }
 
+type ColoredPart = { s: string; color: string | null; marker: boolean; done: boolean };
+
+function buildColoredParts(
+  fullText: string,
+  textLength: number,
+  runs: { start: number; end: number; color: string | null }[],
+  doneChars: number,
+  markerStart: number,
+): ColoredPart[] {
+  const colorAt = (i: number) => {
+    if (i >= textLength) return null;
+    const run = runs.find((r) => i >= r.start && i < r.end);
+    return run ? run.color : null;
+  };
+  const parts: ColoredPart[] = [];
+  let buf = '';
+  let currentColor: string | null = null;
+  let currentMarker = false;
+  let currentDone = false;
+  let currentKey: string | null = null;
+  for (let i = 0; i < fullText.length; i++) {
+    const done = doneChars > 0 && i < doneChars;
+    const color = done ? '#C2410C' : colorAt(i);
+    const marker = i >= markerStart;
+    const key = `${color}|${marker}|${done}`;
+    if (currentKey !== null && key !== currentKey) {
+      parts.push({ s: buf, color: currentColor, marker: currentMarker, done: currentDone });
+      buf = '';
+    }
+    if (buf === '') {
+      currentColor = color;
+      currentMarker = marker;
+      currentDone = done;
+    }
+    buf += fullText[i];
+    currentKey = key;
+  }
+  if (buf) parts.push({ s: buf, color: currentColor, marker: currentMarker, done: currentDone });
+  return parts;
+}
+
 // One verse line. While its audio plays, the text color changes letter by
 // letter from the right (reading start) up to the current audio position.
 // The text is drawn only once, so the layout never overlaps.
@@ -164,37 +205,18 @@ const VerseLine = memo(function VerseLine({
 }: VerseLineProps) {
   const fullText = marker ? `${text}${marker}` : text;
   const markerStart = text.length;
-  const [ranges, setRanges] = useState<LineRange[]>([]);
   const textStyle = [
     styles.quranText,
     { fontSize, lineHeight: Math.round(fontSize * 2), fontFamily },
   ];
 
-  // Find where each wrapped line starts and ends in the full verse text.
-  const handleTextLayout = useCallback(
-    (event: TextLayoutEvent) => {
-      const next: LineRange[] = [];
-      let cursor = 0;
-      for (const line of event.nativeEvent.lines) {
-        if (!line.text) continue;
-        let index = fullText.indexOf(line.text, cursor);
-        if (index < 0) index = cursor;
-        next.push({ start: index, end: index + line.text.length });
-        cursor = index + line.text.length;
-      }
-      setRanges((prev) =>
-        prev.length === next.length &&
-        prev.every((r, i) => r.start === next[i].start && r.end === next[i].end)
-          ? prev
-          : next,
-      );
-    },
-    [fullText],
-  );
-
   const doneChars =
-    isPlaying && progress > 0 && ranges.length > 0 ? progress * fullText.length : 0;
-  const parts = buildTextParts(fullText, ranges, doneChars, markerStart);
+    isPlaying && progress > 0 ? progress * fullText.length : 0;
+  const runs = useMemo(() => colorizeRuns(text), [text]);
+  const parts = useMemo(
+    () => buildColoredParts(fullText, text.length, runs, doneChars, markerStart),
+    [fullText, text.length, runs, doneChars, markerStart],
+  );
 
   return (
     <View
@@ -204,8 +226,13 @@ const VerseLine = memo(function VerseLine({
         onLineLayout(`${surahNumber}:${aya}`, segKey, y, height);
       }}
     >
-      <Text style={textStyle} onTextLayout={handleTextLayout}>
+      <Text style={textStyle}>
         {parts.map((part, i) => {
+          const colorStyle = part.done
+            ? styles.highlightColor
+            : part.color
+              ? { color: part.color }
+              : undefined;
           if (part.marker) {
             return (
               <Text
@@ -214,7 +241,7 @@ const VerseLine = memo(function VerseLine({
                 style={[
                   styles.verseMarker,
                   isPlaying && styles.verseMarkerActive,
-                  part.done && styles.highlightColor,
+                  colorStyle,
                 ]}
               >
                 {part.s}
@@ -222,7 +249,7 @@ const VerseLine = memo(function VerseLine({
             );
           }
           return (
-            <Text key={i} style={part.done ? styles.highlightColor : undefined}>
+            <Text key={i} style={colorStyle}>
               {part.s}
             </Text>
           );
@@ -465,7 +492,7 @@ export function ReaderScreen({ navigation }: Props) {
     if (mode === 'thomn') {
       return selectedThomn ? getRangeSegments(selectedThomn) : [];
     }
-    return getSurahContent(surah).segments;
+    return getWarshSurahSegments(surah);
   }, [mode, surah, hizb, selectedRobo, selectedThomn]);
 
   const selectionEntries = useMemo(
