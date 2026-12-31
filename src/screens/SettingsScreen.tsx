@@ -10,6 +10,7 @@ import { useSettings } from '../theme/settings';
 import { setAudioModeAsync, useAudioPlayer } from 'expo-audio';
 
 const ADHAN_ASSET = require('../../assets/sounds/adhan.mp3');
+const ADHAN_FAJR_ASSET = require('../../assets/sounds/adhan_fajr.mp3');
 import {
   FALLBACK_RECITERS,
   fetchReciters,
@@ -92,7 +93,8 @@ function AdhanTest() {
     }
     try { player.pause(); } catch {}
     setPlaying(kind);
-    Promise.resolve(player.replace(ADHAN_ASSET))
+    const asset = kind === 'fajr' ? ADHAN_FAJR_ASSET : ADHAN_ASSET;
+    Promise.resolve(player.replace(asset))
       .then(() => player.play())
       .catch(() => setPlaying(null));
   };
