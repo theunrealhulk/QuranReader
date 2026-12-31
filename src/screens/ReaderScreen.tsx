@@ -18,7 +18,9 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { useIsFocused } from '@react-navigation/native';
 import { setAudioModeAsync, useAudioPlayer } from 'expo-audio';
+import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { RootStackParamList } from '../navigation/RootNavigator';
 import { BackButton, headerStyles } from '../components/BackButton';
 import {
@@ -385,6 +387,7 @@ export function ReaderScreen({ navigation }: Props) {
     setScrollOffset,
   } = useSettings();
   const quranFontFamily = QURAN_FONT_FAMILY;
+  const isFocused = useIsFocused();
   const [scrollEnabled, setScrollEnabled] = useState(true);
   const [picker, setPicker] = useState<PickerKind>(null);
   const [playingKey, setPlayingKey] = useState<string | null>(null);
@@ -404,6 +407,15 @@ export function ReaderScreen({ navigation }: Props) {
   useEffect(() => {
     setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
   }, []);
+
+  // Keep the screen on while the reading screen is shown.
+  useEffect(() => {
+    if (!isFocused) return;
+    activateKeepAwakeAsync('reader').catch(() => {});
+    return () => {
+      deactivateKeepAwake('reader');
+    };
+  }, [isFocused]);
 
   // Play the next file in the queue (next verse or next part of a verse),
   // and move the reading highlight with the audio position.
