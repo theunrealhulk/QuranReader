@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, BackHandler, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/RootNavigator';
@@ -95,7 +95,7 @@ export function HomeScreen({ navigation }: Props) {
             />
           </View>
           <AppButton label="الإعدادات" variant="secondary" onPress={() => navigation.navigate('Settings')} />
-          <AppButton label="خروج" variant="danger" onPress={() => { /* Exit: on Android can use BackHandler; placeholder for now */ }} />
+          <AppButton label="خروج" variant="danger" onPress={() => { if (Platform.OS === 'android') BackHandler.exitApp(); }} />
         </View>
 
       </ScrollView>

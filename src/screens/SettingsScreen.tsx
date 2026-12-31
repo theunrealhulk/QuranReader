@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, Pressable, ScrollView, StyleSheet, Modal, FlatList } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -11,11 +11,15 @@ import {
   FALLBACK_RECITERS,
   fetchReciters,
   formatReciter,
+  getAyahAudioUrls,
   isWarshReciter,
   type Reciter,
 } from '../utils/recitations';
+import { setAudioModeAsync, useAudioPlayer } from 'expo-audio';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Settings'>;
+
+type PreviewQueue = { entries: { url: string }[]; index: number };
 
 function ReciterSelect({
   value,
@@ -27,6 +31,70 @@ function ReciterSelect({
   onChange: (subfolder: string) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const player = useAudioPlayer(undefined, { updateInterval: 100 });
+  const queueRef = useRef<PreviewQueue | null>(null);
+  const [previewing, setPreviewing] = useState<string | null>(null);
+  const [previewPlaying, setPreviewPlaying] = useState(false);
+
+  useEffect(() => {
+    setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
+    return () => {
+      try {
+        player.pause();
+      } catch {
+        // Ignore cleanup errors.
+      }
+      queueRef.current = null;
+    };
+  }, [player]);
+
+  useEffect(() => {
+    const sub = player.addListener('playbackStatusUpdate', (status) => {
+      const queue = queueRef.current;
+      if (!queue) return;
+      if (status.error) {
+        queueRef.current = null;
+        setPreviewing(null);
+        setPreviewPlaying(false);
+        return;
+      }
+      if (!status.didJustFinish) return;
+      if (queue.index + 1 < queue.entries.length) {
+        queue.index += 1;
+        player.replace({ uri: queue.entries[queue.index].url });
+        player.play();
+        setPreviewPlaying(true);
+      } else {
+        queueRef.current = null;
+        setPreviewing(null);
+        setPreviewPlaying(false);
+      }
+    });
+    return () => sub.remove();
+  }, [player]);
+
+  const togglePreview = useCallback((subfolder: string) => {
+    if (previewing === subfolder && previewPlaying) {
+      player.pause();
+      queueRef.current = null;
+      setPreviewing(null);
+      setPreviewPlaying(false);
+      return;
+    }
+    player.pause();
+    const entries: { url: string }[] = [];
+    for (let aya = 1; aya <= 4; aya++) {
+      const urls = getAyahAudioUrls(subfolder, 112, aya);
+      urls.forEach((url) => entries.push({ url }));
+    }
+    if (entries.length === 0) return;
+    queueRef.current = { entries, index: 0 };
+    setPreviewing(subfolder);
+    setPreviewPlaying(true);
+    player.replace({ uri: entries[0].url });
+    player.play();
+  }, [player, previewing]);
+
   const selected = reciters.find((r) => r.subfolder === value);
   const selectedLabel = selected ? formatReciter(selected) : value;
   return (
@@ -47,18 +115,28 @@ function ReciterSelect({
               initialNumToRender={20}
               renderItem={({ item }) => {
                 const active = item.subfolder === value;
+                const isPreviewing = previewing === item.subfolder && previewPlaying;
                 return (
-                  <Pressable
-                    style={[styles.reciterRow, active && styles.reciterRowActive]}
-                    onPress={() => {
-                      onChange(item.subfolder);
-                      setOpen(false);
-                    }}
-                  >
-                    <Text style={[styles.reciterText, active && styles.reciterTextActive]}>
-                      {formatReciter(item)}
-                    </Text>
-                  </Pressable>
+                  <View style={[styles.reciterRow, active && styles.reciterRowActive, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}>
+                    <Pressable
+                      onPress={() => togglePreview(item.subfolder)}
+                      hitSlop={8}
+                      style={styles.previewBtn}
+                    >
+                      <Text style={styles.previewBtnText}>{isPreviewing ? '❚❚' : '🔊'}</Text>
+                    </Pressable>
+                    <Pressable
+                      style={{ flex: 1, alignItems: 'flex-end' }}
+                      onPress={() => {
+                        onChange(item.subfolder);
+                        setOpen(false);
+                      }}
+                    >
+                      <Text style={[styles.reciterText, active && styles.reciterTextActive]}>
+                        {formatReciter(item)}
+                      </Text>
+                    </Pressable>
+                  </View>
                 );
               }}
             />
@@ -111,31 +189,6 @@ export function SettingsScreen({ navigation }: Props) {
               بِسْمِ اِ۬للَّهِ اِ۬لرَّحْمَٰنِ اِ۬لرَّحِيمِ
             </Text>
           </View>
-        </View>
-
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>النطاقات المحفوظة</Text>
-          <Text style={styles.sectionDesc}>احفظ مواضع القراءة للعودة إليها بسرعة</Text>
-
-          <View style={styles.rangeItem}>
-            <Pressable style={styles.openBtn}><Text style={styles.openBtnText}>فتح</Text></Pressable>
-            <View style={styles.rangeText}>
-              <Text style={styles.rangeTitle}>ورد يومي</Text>
-              <Text style={styles.rangeSub}>سورة البقرة • صفحة ٥</Text>
-            </View>
-          </View>
-
-          <View style={styles.rangeItem}>
-            <Pressable style={styles.openBtn}><Text style={styles.openBtnText}>فتح</Text></Pressable>
-            <View style={styles.rangeText}>
-              <Text style={styles.rangeTitle}>حفظ المراجعة</Text>
-              <Text style={styles.rangeSub}>سورة الكهف • صفحة ٢٩٣</Text>
-            </View>
-          </View>
-
-          <Pressable style={styles.addRange}>
-            <Text style={styles.addRangeText}>+ إضافة نطاق جديد</Text>
-          </Pressable>
         </View>
 
         <View style={styles.section}>
@@ -247,6 +300,13 @@ const styles = StyleSheet.create({
     fontFamily: 'Cairo_400Regular',
   },
   reciterTextActive: { color: '#1F6F4A', fontFamily: 'Cairo_700Bold' },
+  previewBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+    backgroundColor: '#EAF4EE',
+  },
+  previewBtnText: { color: '#1F6F4A', fontSize: 14, fontFamily: 'Cairo_700Bold' },
   previewBox: {
     marginTop: 4,
     backgroundColor: '#F8FBF9',
