@@ -531,6 +531,8 @@ export function ReaderScreen({ navigation }: Props) {
   const restoredRef = useRef(false);
   const pendingRestoreYRef = useRef<number | null>(null);
   const pendingRestoreKeyRef = useRef<string | null>(null);
+  const restoreAttemptsRef = useRef(0);
+  const contentHeightRef = useRef(0);
 
   // Layout of each verse line in the scroll content, to auto-scroll to the playing verse.
   const layoutRef = useRef<{
@@ -568,9 +570,14 @@ export function ReaderScreen({ navigation }: Props) {
   const tryScrollToPending = () => {
     const key = pendingRestoreKeyRef.current;
     if (!key) return;
-    if (scrollToVerse(key, true, false)) {
+    // The scroll view can only move after it has measured its content.
+    if (contentHeightRef.current > 0 && scrollToVerse(key, true, false)) {
       pendingRestoreKeyRef.current = null;
+      restoreAttemptsRef.current = 0;
       setScrollOffset(scrollOffsetRef.current);
+    } else if (restoreAttemptsRef.current < 60) {
+      restoreAttemptsRef.current += 1;
+      requestAnimationFrame(() => tryScrollToPending());
     }
   };
 
@@ -600,7 +607,8 @@ export function ReaderScreen({ navigation }: Props) {
     }
   }, [hydrated, scrollOffset, lastPlayedKey]);
 
-  const handleContentSizeChange = () => {
+  const handleContentSizeChange = (_w: number, h: number) => {
+    contentHeightRef.current = h;
     if (pendingRestoreYRef.current !== null) {
       const y = pendingRestoreYRef.current;
       pendingRestoreYRef.current = null;
