@@ -9,7 +9,9 @@ export type Reciter = {
 };
 
 export const RECITATIONS_URL = 'https://everyayah.com/data/recitations.js';
-export const DEFAULT_RECITER_SUBFOLDER = 'warsh/warsh_Abdul_Basit_128kbps';
+export const DEFAULT_RECITER_SUBFOLDER = 'warsh/warsh_ibrahim_aldosary_128kbps';
+// Old default. Saved state from older builds used this value.
+export const LEGACY_DEFAULT_RECITER_SUBFOLDER = 'warsh/warsh_Abdul_Basit_128kbps';
 
 // Shown until the list from everyayah.com is loaded, or when the request fails.
 // Warsh-only reciters on everyayah.com. Names are shown in Arabic.
