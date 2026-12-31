@@ -69,6 +69,7 @@ export function QiblaCompass() {
   const [bearing, setBearing] = useState<number | null>(null);
   const [heading, setHeading] = useState(0);
   const [place, setPlace] = useState<string | null>(null);
+  const [coords, setCoords] = useState<{ latitude: number; longitude: number } | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -94,6 +95,7 @@ export function QiblaCompass() {
         });
         if (!alive) return;
         const { latitude, longitude } = position.coords;
+        setCoords({ latitude, longitude });
         setBearing(qiblaBearing(latitude, longitude));
 
         // trueHeading needs location permission; fall back to magnetic north.
@@ -125,6 +127,16 @@ export function QiblaCompass() {
 
   const retry = useCallback(() => setAttempt((count) => count + 1), []);
 
+  const recheckPlace = useCallback(async () => {
+    if (!coords) {
+      retry();
+      return;
+    }
+    setPlace(null);
+    const name = await findArabicPlace(coords.latitude, coords.longitude);
+    setPlace(name);
+  }, [coords, retry]);
+
   const canRetry = status === 'denied' || status === 'error';
   const rotation = bearing === null ? 0 : bearing - heading;
   const dayName = ARABIC_DAYS[new Date().getDay()];
@@ -137,7 +149,7 @@ export function QiblaCompass() {
       accessibilityRole={canRetry ? 'button' : undefined}
       accessibilityLabel={LABELS[status]}
     >
-      <Text style={styles.header}>{header}</Text>
+      <Text style={styles.header} onPress={recheckPlace} accessibilityRole="button" accessibilityLabel="إعادة تحديد الموقع">{header}</Text>
       <View style={styles.ring}>
         {status === 'ready' ? (
           <View style={[styles.needle, { transform: [{ rotate: `${rotation}deg` }] }]}>
