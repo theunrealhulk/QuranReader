@@ -73,7 +73,7 @@ export function QiblaCompass() {
 
   useEffect(() => {
     let alive = true;
-    let subscription: Location.LocationSubscription | null = null;
+    let watchdog: ReturnType<typeof setInterval> | null = null;
     setStatus('loading');
     setPlace(null);
 
@@ -96,14 +96,30 @@ export function QiblaCompass() {
         const { latitude, longitude } = position.coords;
         setBearing(qiblaBearing(latitude, longitude));
 
-        // trueHeading needs location permission; fall back to magnetic north.
-        subscription = await Location.watchHeadingAsync((data) => {
-          if (!alive) return;
-          const degrees = data.trueHeading >= 0 ? data.trueHeading : data.magHeading;
-          if (degrees >= 0) setHeading(degrees);
-        });
+        // Poll the compass on a fixed interval. This is more reliable than a
+        // single subscription on devices where watchHeadingAsync stalls.
+        let busy = false;
+        const poll = async () => {
+          if (!alive || busy) return;
+          busy = true;
+          try {
+            const data = await Location.getHeadingAsync();
+            if (!alive) return;
+            const degrees =
+              data.trueHeading >= 0 ? data.trueHeading : data.magHeading;
+            if (Number.isFinite(degrees) && degrees >= 0) {
+              setHeading(degrees);
+            }
+          } catch {
+            // Ignore transient errors.
+          } finally {
+            busy = false;
+          }
+        };
+        poll();
+        watchdog = setInterval(poll, 150);
         if (!alive) {
-          subscription.remove();
+          if (watchdog) clearInterval(watchdog);
           return;
         }
         setStatus('ready');
@@ -119,7 +135,7 @@ export function QiblaCompass() {
 
     return () => {
       alive = false;
-      subscription?.remove();
+      if (watchdog) clearInterval(watchdog);
     };
   }, [attempt]);
 

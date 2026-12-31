@@ -7,10 +7,6 @@ import { BackButton, headerStyles } from '../components/BackButton';
 import { QURAN_FONT_FAMILY } from '../theme/fonts';
 import { FIXED_LAYOUT_STYLE } from '../theme/layout';
 import { useSettings } from '../theme/settings';
-import { setAudioModeAsync, useAudioPlayer } from 'expo-audio';
-
-const ADHAN_ASSET = require('../../assets/sounds/adhan.mp3');
-const ADHAN_FAJR_ASSET = require('../../assets/sounds/adhan_fajr.mp3');
 import {
   FALLBACK_RECITERS,
   fetchReciters,
@@ -19,6 +15,12 @@ import {
   isWarshReciter,
   type Reciter,
 } from '../utils/recitations';
+import { setAudioModeAsync, useAudioPlayer } from 'expo-audio';
+
+const ADHAN_ASSET = require('../../assets/sounds/adhan.mp3');
+const ADHAN_FAJR_ASSET = require('../../assets/sounds/adhan_fajr.mp3');
+
+
 type Props = NativeStackScreenProps<RootStackParamList, 'Settings'>;
 
 type PreviewQueue = { entries: { url: string }[]; index: number };
@@ -39,7 +41,8 @@ function ReciterSelect({
   const [previewPlaying, setPreviewPlaying] = useState(false);
 
   useEffect(() => {
-    setAudioModeAsync({ playsInSilentMode: true }).catch(() => { });
+    setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
+
     return () => {
       try {
         player.pause();
@@ -154,6 +157,7 @@ function AdhanTest() {
   const [playing, setPlaying] = useState<'fajr' | 'other' | null>(null);
 
   useEffect(() => {
+
     setAudioModeAsync({ playsInSilentMode: true }).catch(() => { });
     const sub = player.addListener('playbackStatusUpdate', (status) => {
       if (status.didJustFinish) setPlaying(null);
@@ -163,6 +167,7 @@ function AdhanTest() {
 
   const play = (kind: 'fajr' | 'other') => {
     if (playing === kind) {
+
       try { player.pause(); } catch { }
       setPlaying(null);
       return;
