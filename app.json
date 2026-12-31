@@ -34,7 +34,18 @@
       "package": "com.anonymous.quranreader"
     },
     "plugins": [
-      "expo-font",
+      [
+        "expo-font",
+        {
+          "fonts": [
+            "./assets/fonts/Cairo_400Regular.ttf",
+            "./assets/fonts/Cairo_500Medium.ttf",
+            "./assets/fonts/Cairo_600SemiBold.ttf",
+            "./assets/fonts/Cairo_700Bold.ttf",
+            "./assets/fonts/AmiriRegular.ttf"
+          ]
+        }
+      ],
       [
         "expo-location",
         {
