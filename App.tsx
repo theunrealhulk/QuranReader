@@ -6,6 +6,8 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useFonts, Cairo_400Regular, Cairo_500Medium, Cairo_600SemiBold, Cairo_700Bold } from '@expo-google-fonts/cairo';
 import { RootNavigator } from './src/navigation/RootNavigator';
 import { SettingsProvider } from './src/theme/settings';
+import { AdhanProvider } from './src/theme/adhan';
+import './src/utils/backgroundAdhanTask';
 import { ttfFonts } from './src/theme/ttfFonts';
 
 // Opt out of system-driven RTL so navigation and native views keep the same
@@ -35,10 +37,12 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <SettingsProvider>
-        <NavigationContainer theme={navTheme}>
-          <StatusBar style="dark" />
-          <RootNavigator />
-        </NavigationContainer>
+        <AdhanProvider>
+          <NavigationContainer theme={navTheme}>
+            <StatusBar style="dark" />
+            <RootNavigator />
+          </NavigationContainer>
+        </AdhanProvider>
       </SettingsProvider>
     </SafeAreaProvider>
   );

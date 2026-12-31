@@ -29,7 +29,10 @@
         "android.permission.RECORD_AUDIO",
         "android.permission.MODIFY_AUDIO_SETTINGS",
         "android.permission.FOREGROUND_SERVICE",
-        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
+      "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+      "android.permission.POST_NOTIFICATIONS",
+      "android.permission.SCHEDULE_EXACT_ALARM",
+      "android.permission.RECEIVE_BOOT_COMPLETED"
       ],
       "package": "com.anonymous.quranreader"
     },
@@ -52,7 +55,15 @@
           "locationWhenInUsePermission": "يحتاج التطبيق إلى موقعك لتحديد اتجاه القبلة."
         }
       ],
-      "expo-audio"
+      "expo-audio",
+      [
+        "expo-notifications",
+        {
+          "sounds": [
+            "./assets/sounds/adhan.mp3"
+          ]
+        }
+      ]
     ]
   }
 }
