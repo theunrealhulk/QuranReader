@@ -43,6 +43,34 @@ export function parsePrayerTimes(payload: unknown): PrayerTime[] | null {
   return result;
 }
 
+// Fetch the five prayer times for the given date from AlAdhan.
+export async function fetchPrayerTimes(
+  latitude: number,
+  longitude: number,
+  date: Date,
+): Promise<PrayerTime[] | null> {
+  const MOROCCO_METHOD = 21;
+  const TIMEOUT_MS = 8000;
+  const day = String(date.getDate()).padStart(2, '0');
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const year = date.getFullYear();
+  const url =
+    `https://api.aladhan.com/v1/timings/${day}-${month}-${year}` +
+    `?latitude=${latitude}&longitude=${longitude}&method=${MOROCCO_METHOD}`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  try {
+    const response = await fetch(url, { signal: controller.signal });
+    if (!response.ok) return null;
+    return parsePrayerTimes(await response.json());
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // Index of the next prayer for the given time. After Isha, the next prayer
 // is Fajr on the next day.
 export function nextPrayerIndex(times: PrayerTime[], now: Date): number {
