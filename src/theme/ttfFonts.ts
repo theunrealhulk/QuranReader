@@ -2,33 +2,11 @@
 // Run `npm run fonts` after adding or removing files in ./ttf.
 
 export const ttfFonts = {
-  AmiriQuranAlt: require('../../ttf/4_5805562707671255223.ttf'),
-  KFGQPCUthmanic: require('../../ttf/ARAB FONTS.ttf'),
-  AmiriQuran: require('../../ttf/Amiri-Quran.ttf'),
-  DTPN3: require('../../ttf/DTPN3.ttf'),
-  ElgharibHayyakumAllahTaweelBold: require('../../ttf/Elgharib-Hayyakum-Allah-Taweel-Bold.ttf'),
-  Othmani: require('../../ttf/Othmani.ttf'),
-  AbdomasterDemibold: require('../../ttf/abdomaster-demibold__.ttf'),
-  AdobeNaskhMedium: require('../../ttf/adobe_naskh_medium.ttf'),
-  AdvertisingboldRegular: require('../../ttf/advertisingbold_regular.ttf'),
-  AdwaAssalafBold: require('../../ttf/adwa-assalaf_bold.ttf'),
   AmiriRegular: require('../../ttf/amiri-regular.ttf'),
-  Digitalkhatt2: require('../../ttf/digitalkhatt2.otf'),
 } as const;
 
 export type TtfFontFamily = keyof typeof ttfFonts;
 
 export const ttfFontMeta: Record<TtfFontFamily, { label: string; file: string }> = {
-  AmiriQuranAlt: { label: "Amiri Quran (Alt)", file: "4_5805562707671255223.ttf" },
-  KFGQPCUthmanic: { label: "KFGQPC Uthmanic Script", file: "ARAB FONTS.ttf" },
-  AmiriQuran: { label: "Amiri-Quran", file: "Amiri-Quran.ttf" },
-  DTPN3: { label: "DTPN3", file: "DTPN3.ttf" },
-  ElgharibHayyakumAllahTaweelBold: { label: "Elgharib-Hayyakum-Allah-Taweel-Bold", file: "Elgharib-Hayyakum-Allah-Taweel-Bold.ttf" },
-  Othmani: { label: "Othmani", file: "Othmani.ttf" },
-  AbdomasterDemibold: { label: "abdomaster-demibold__", file: "abdomaster-demibold__.ttf" },
-  AdobeNaskhMedium: { label: "adobe_naskh_medium", file: "adobe_naskh_medium.ttf" },
-  AdvertisingboldRegular: { label: "advertisingbold_regular", file: "advertisingbold_regular.ttf" },
-  AdwaAssalafBold: { label: "adwa-assalaf_bold", file: "adwa-assalaf_bold.ttf" },
   AmiriRegular: { label: "amiri-regular", file: "amiri-regular.ttf" },
-  Digitalkhatt2: { label: "digitalkhatt2", file: "digitalkhatt2.otf" },
 };

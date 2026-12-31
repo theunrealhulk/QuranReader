@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { quranFontMap, QuranFontKey } from './fonts';
+import { quranFontMap, QuranFontKey, QURAN_FONT_FAMILY } from './fonts';
 import { DEFAULT_RECITER_SUBFOLDER, isWarshReciter } from '../utils/recitations';
 
 export type ReaderMode = 'surah' | 'hizb' | 'robo' | 'thomn';
@@ -47,7 +47,7 @@ function createDefaultProgress(): ReaderProgress {
 }
 
 const defaultState: ReaderState = {
-  quranFontKey: 'cairo',
+  quranFontKey: QURAN_FONT_FAMILY,
   fontSize: 24,
   activeTrack: 'main',
   reciterSubfolder: DEFAULT_RECITER_SUBFOLDER,
@@ -64,21 +64,8 @@ function clampInt(value: unknown, min: number, max: number, fallback: number) {
     : fallback;
 }
 
-// Font keys saved before the fonts became file-name based.
-const LEGACY_FONT_KEYS: Record<string, QuranFontKey> = {
-  abdomaster: 'AbdomasterDemibold',
-  adobe_naskh: 'AdobeNaskhMedium',
-  advertising_bold: 'AdvertisingboldRegular',
-  adwa_assalaf: 'AdwaAssalafBold',
-  amiri_quran: 'AmiriQuran',
-  othmani: 'Othmani',
-  kfgqpc_uthmanic: 'KFGQPCUthmanic',
-};
-
-function sanitizeFontKey(value: unknown): QuranFontKey {
-  if (typeof value !== 'string') return defaultState.quranFontKey;
-  const key = LEGACY_FONT_KEYS[value] ?? value;
-  return key in quranFontMap ? (key as QuranFontKey) : defaultState.quranFontKey;
+function sanitizeFontKey(_value: unknown): QuranFontKey {
+  return QURAN_FONT_FAMILY;
 }
 
 function sanitizeProgress(raw: Partial<ReaderProgress> | undefined): ReaderProgress {

@@ -10,7 +10,7 @@ const COLOR_MAP: Record<string, string> = {
   ikhafa: '#B948DE',
   ikhafa_shafawi: '#D500B7',
   idgham_shafawi: '#58B800',
-  tafkheem: '#FFD54F',
+  tafkheem: '#B8860B',
 };
 
 const IS_BASE = /[\u0621-\u064A\u0671]/;

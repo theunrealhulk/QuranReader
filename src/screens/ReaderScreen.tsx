@@ -36,12 +36,10 @@ import {
   type TextSegment,
 } from '../data/quran';
 import { MAX_FONT, MIN_FONT, useSettings, type ReaderMode } from '../theme/settings';
-import { quranFontMap } from '../theme/fonts';
+import { QURAN_FONT_FAMILY, QURAN_FONT_SOURCE } from '../theme/fonts';
 import { colorizeRuns } from '../utils/tajweedColor';
 import { WebView } from 'react-native-webview';
 import { Asset } from 'expo-asset';
-import { ttfFonts } from '../theme/ttfFonts';
-import type { QuranFontKey } from '../theme/fonts';
 import { FIXED_LAYOUT_STYLE } from '../theme/layout';
 import { getAyahAudioUrls } from '../utils/recitations';
 
@@ -103,8 +101,8 @@ type VerseLineProps = {
   segKey: string;
   fontSize: number;
   fontFamily: string;
-  quranFontKey: string;
   isPlaying: boolean;
+  isLastPlayed: boolean;
   progress: number;
   onPressMarker: (surahNumber: number, aya: number) => void;
   onLineLayout: (key: string, segKey: string, y: number, height: number) => void;
@@ -204,6 +202,7 @@ function buildVerseHtml(
   parts: ColoredPart[],
   fontSize: number,
   fontUrl: string | null,
+  underlineMarker = false,
 ): string {
   const fontFace = fontUrl ? `@font-face { font-family: 'QuranFont'; src: url('${fontUrl}'); }` : '';
   const fontFamily = fontUrl
@@ -225,9 +224,10 @@ function buildVerseHtml(
     })
     .join('');
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${fontFace}
-    body { margin:0; padding:0; font-family: ${fontFamily}; font-size:${fontSize}px; line-height:${Math.round(fontSize * 2)}px; color:#1E2D25; text-align:right; direction:rtl; text-rendering:optimizeLegibility; font-feature-settings:"liga" 1, "calt" 1; -webkit-font-feature-settings:"liga" 1, "calt" 1; word-break:keep-all; overflow-wrap:break-word; }
+    body { margin:0; padding:0; background:transparent; font-family: ${fontFamily}; font-size:${fontSize}px; line-height:${Math.round(fontSize * 2)}px; color:#1E2D25; text-align:right; direction:rtl; text-rendering:optimizeLegibility; font-feature-settings:"liga" 1, "calt" 1; -webkit-font-feature-settings:"liga" 1, "calt" 1; word-break:keep-all; overflow-wrap:break-word; }
     .done { color:#C2410C !important; }
     .marker { color:#1F6F4A; font-weight:bold; cursor:pointer; }
+    ${underlineMarker ? '.marker { text-decoration:underline; text-decoration-thickness:2px; text-underline-offset:3px; color:#1F6F4A; }' : ''}
     span { display:inline; }
   </style></head><body>${body}<script>
     function postHeight(){ window.ReactNativeWebView && window.ReactNativeWebView.postMessage('height:' + document.body.scrollHeight); }
@@ -247,8 +247,8 @@ const VerseLine = memo(function VerseLine({
   segKey,
   fontSize,
   fontFamily,
-  quranFontKey,
   isPlaying,
+  isLastPlayed,
   progress,
   onPressMarker,
   onLineLayout,
@@ -279,12 +279,7 @@ const VerseLine = memo(function VerseLine({
   const [fontUrl, setFontUrl] = useState<string | null>(null);
   useEffect(() => {
     let cancelled = false;
-    const mod =
-      quranFontKey === 'cairo'
-        ? require('@expo-google-fonts/cairo/Cairo_400Regular.ttf')
-        : (ttfFonts as Record<string, any>)[quranFontKey];
-    if (!mod) return;
-    const asset = Asset.fromModule(mod);
+    const asset = Asset.fromModule(QURAN_FONT_SOURCE);
     asset
       .downloadAsync()
       .then(() => {
@@ -294,16 +289,18 @@ const VerseLine = memo(function VerseLine({
     return () => {
       cancelled = true;
     };
-  }, [quranFontKey]);
+  }, []);
+  const isLastPlayedMarker = isLastPlayed && marker !== null;
+
   useEffect(() => {
     if (Platform.OS === 'web') return;
-    const js = `(function(){var done=${doneChars};var spans=document.querySelectorAll('span[data-start]');for(var i=0;i<spans.length;i++){var end=parseInt(spans[i].getAttribute('data-end'),10);if(end<=done)spans[i].classList.add('done');else spans[i].classList.remove('done');}})();true;`;
+    const js = `(function(){var done=${doneChars}, underline=${isLastPlayedMarker ? 'true' : 'false'};var spans=document.querySelectorAll('span[data-start]');for(var i=0;i<spans.length;i++){var end=parseInt(spans[i].getAttribute('data-end'),10);if(end<=done)spans[i].classList.add('done');else spans[i].classList.remove('done');}var marker=document.querySelector('span.marker');if(marker){marker.style.textDecoration=underline?'underline':'none';marker.style.textUnderlineOffset='3px';}})();true;`;
     webViewRef.current?.injectJavaScript(js);
-  }, [doneChars]);
+  }, [doneChars, isLastPlayedMarker]);
 
   return (
     <View
-      style={styles.verseLine}
+      style={[styles.verseLine, isPlaying && styles.verseLinePlaying]}
       onLayout={(e) => {
         const { y, height } = e.nativeEvent.layout;
         onLineLayout(`${surahNumber}:${aya}`, segKey, y, height);
@@ -329,7 +326,7 @@ const VerseLine = memo(function VerseLine({
                   onPress={() => onPressMarker(surahNumber, aya)}
                   style={[
                     styles.verseMarker,
-                    isPlaying && styles.verseMarkerActive,
+                    isLastPlayedMarker && styles.verseMarkerLastPlayed,
                     colorStyle,
                   ]}
                 >
@@ -350,11 +347,12 @@ const VerseLine = memo(function VerseLine({
           originWhitelist={['*']}
           allowFileAccess={true}
           allowFileAccessFromFileURLs={true}
-          source={{ html: buildVerseHtml(staticParts, fontSize, fontUrl) }}
-          style={{ width: '100%', height: webHeight }}
+          key={`${fontUrl ?? ''}:${isLastPlayedMarker ? 'u' : 'n'}`}
+          source={{ html: buildVerseHtml(staticParts, fontSize, fontUrl, isLastPlayedMarker) }}
+          style={{ width: '100%', height: webHeight, backgroundColor: 'transparent' }}
           scrollEnabled={false}
           onLoad={() => {
-            const js = `(function(){var done=${doneChars};var spans=document.querySelectorAll('span[data-start]');for(var i=0;i<spans.length;i++){var end=parseInt(spans[i].getAttribute('data-end'),10);if(end<=done)spans[i].classList.add('done');else spans[i].classList.remove('done');}})();true;`;
+            const js = `(function(){var done=${doneChars}, underline=${isLastPlayedMarker ? 'true' : 'false'};var spans=document.querySelectorAll('span[data-start]');for(var i=0;i<spans.length;i++){var end=parseInt(spans[i].getAttribute('data-end'),10);if(end<=done)spans[i].classList.add('done');else spans[i].classList.remove('done');}var marker=document.querySelector('span.marker');if(marker){marker.style.textDecoration=underline?'underline':'none';marker.style.textUnderlineOffset='3px';}})();true;`;
             webViewRef.current?.injectJavaScript(js);
           }}
           onMessage={(e) => {
@@ -381,15 +379,16 @@ export function ReaderScreen({ navigation }: Props) {
     fontSize,
     scrollOffset,
     hydrated,
-    quranFontKey,
     reciterSubfolder,
     setReaderSelection,
     setFontSize,
     setScrollOffset,
   } = useSettings();
+  const quranFontFamily = QURAN_FONT_FAMILY;
   const [scrollEnabled, setScrollEnabled] = useState(true);
   const [picker, setPicker] = useState<PickerKind>(null);
   const [playingKey, setPlayingKey] = useState<string | null>(null);
+  const [lastPlayedKey, setLastPlayedKey] = useState<string | null>(null);
   const [playingProgress, setPlayingProgress] = useState(0);
   const [playingAll, setPlayingAll] = useState(false);
   const [restartVisible, setRestartVisible] = useState(false);
@@ -400,7 +399,6 @@ export function ReaderScreen({ navigation }: Props) {
   const interruptedRef = useRef<{ entries: QueueEntry[]; nextIndex: number } | null>(null);
   // Entries of the whole current selection, used when a verse playback ends.
   const selectionEntriesRef = useRef<QueueEntry[]>([]);
-  const quranFontFamily = quranFontMap[quranFontKey];
 
   // Let the verse audio play on iOS when the silent switch is on.
   useEffect(() => {
@@ -445,6 +443,7 @@ export function ReaderScreen({ navigation }: Props) {
             setRestartVisible(true);
           }
           queueRef.current = null;
+          setLastPlayedKey(entry.key);
           setPlayingKey(null);
           setPlayingAll(false);
           setPlayingProgress(0);
@@ -467,6 +466,7 @@ export function ReaderScreen({ navigation }: Props) {
       if (playingKey === key && player.playing) {
         player.pause();
         queueRef.current = null;
+        setLastPlayedKey(key);
         setPlayingKey(null);
         setPlayingAll(false);
         setPlayingProgress(0);
@@ -491,6 +491,7 @@ export function ReaderScreen({ navigation }: Props) {
       const entries = buildQueueEntries(reciterSubfolder, [{ surahNumber, aya }]);
       if (entries.length === 0) return;
       queueRef.current = { entries, index: 0 };
+      setLastPlayedKey(key);
       setPlayingKey(key);
       setPlayingAll(false);
       setPlayingProgress(0);
@@ -588,6 +589,7 @@ export function ReaderScreen({ navigation }: Props) {
 
   const applySync = (sync: ReturnType<typeof syncSelectionForVerse>, selectedMode: ReaderMode) => {
     interruptedRef.current = null;
+    setLastPlayedKey(null);
     setRestartVisible(false);
     setReaderSelection({ ...sync, mode: selectedMode });
     resetScroll();
@@ -632,6 +634,7 @@ export function ReaderScreen({ navigation }: Props) {
       const startIndex = nextIndex < entries.length ? nextIndex : 0;
       queueRef.current = { entries, index: startIndex };
       const entry = entries[startIndex];
+      setLastPlayedKey(entry.key);
       setPlayingKey(entry.key);
       setPlayingAll(true);
       setPlayingProgress(entry.fileIndex / entry.fileCount);
@@ -642,6 +645,7 @@ export function ReaderScreen({ navigation }: Props) {
     const entries = buildQueueEntries(reciterSubfolder, getSegmentVerses(segments));
     if (entries.length === 0) return;
     queueRef.current = { entries, index: 0 };
+    setLastPlayedKey(entries[0].key);
     setPlayingKey(entries[0].key);
     setPlayingAll(true);
     setPlayingProgress(0);
@@ -656,6 +660,7 @@ export function ReaderScreen({ navigation }: Props) {
     const entries = buildQueueEntries(reciterSubfolder, getSegmentVerses(segments));
     if (entries.length === 0) return;
     queueRef.current = { entries, index: 0 };
+    setLastPlayedKey(entries[0].key);
     setPlayingKey(entries[0].key);
     setPlayingAll(true);
     setPlayingProgress(0);
@@ -666,9 +671,9 @@ export function ReaderScreen({ navigation }: Props) {
   const { width: winWidth, height: winHeight } = useWindowDimensions();
   const BUTTON_SIZE = 42;
   const GROUP_GAP = 8;
-  const [btnPos] = useState(() => new Animated.ValueXY({ x: 12, y: 79 }));
-  const btnPosRef = useRef({ x: 12, y: 79 });
-  const btnStartRef = useRef({ x: 12, y: 79 });
+  const [btnPos] = useState(() => new Animated.ValueXY({ x: 12, y: 110 }));
+  const btnPosRef = useRef({ x: 12, y: 110 });
+  const btnStartRef = useRef({ x: 12, y: 110 });
   const winRef = useRef({ w: winWidth, h: winHeight });
   winRef.current = { w: winWidth, h: winHeight };
   const groupWidthRef = useRef(BUTTON_SIZE);
@@ -678,9 +683,10 @@ export function ReaderScreen({ navigation }: Props) {
 
   // Keep the floating buttons inside the screen: below the header and above the bottom edge.
   const clampBtn = (x: number, y: number) => {
+    const minY = 110;
     const maxX = Math.max(8, winRef.current.w - groupWidthRef.current - 8);
-    const maxY = Math.max(79, winRef.current.h - BUTTON_SIZE - 24);
-    return { x: Math.min(Math.max(8, x), maxX), y: Math.min(Math.max(79, y), maxY) };
+    const maxY = Math.max(minY, winRef.current.h - BUTTON_SIZE - 24);
+    return { x: Math.min(Math.max(8, x), maxX), y: Math.min(Math.max(minY, y), maxY) };
   };
 
   // Move the buttons left when the restart button appears near the right edge.
@@ -1031,8 +1037,8 @@ export function ReaderScreen({ navigation }: Props) {
                     segKey={segKey}
                     fontSize={fontSize}
                     fontFamily={quranFontFamily}
-                    quranFontKey={quranFontKey}
                     isPlaying={isPlaying}
+                    isLastPlayed={lastPlayedKey === verseKey}
                     progress={isPlaying ? playingProgress : 0}
                     onPressMarker={playVerse}
                     onLineLayout={handleLineLayout}
@@ -1192,6 +1198,12 @@ const styles = StyleSheet.create({
   verses: {},
   verseLine: {
     position: 'relative',
+    borderRadius: 6,
+    paddingHorizontal: 4,
+    marginHorizontal: -4,
+  },
+  verseLinePlaying: {
+    backgroundColor: '#E5E7EB',
   },
   highlightColor: {
     color: '#C2410C',
@@ -1223,9 +1235,9 @@ const styles = StyleSheet.create({
     color: '#1F6F4A',
     fontFamily: 'Cairo_700Bold',
   },
-  verseMarkerActive: {
-    color: '#C2410C',
-    backgroundColor: '#FEF3C7',
+  verseMarkerLastPlayed: {
+    textDecorationLine: 'underline',
+    textDecorationColor: '#1F6F4A',
   },
   modalRoot: {
     flex: 1,

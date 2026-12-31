@@ -1,18 +1,13 @@
-import { ttfFonts, ttfFontMeta, type TtfFontFamily } from './ttfFonts';
+// Only the default Quran font is available.
+export const QURAN_FONT_FAMILY = 'AmiriRegular' as const;
+export const QURAN_FONT_SOURCE = require('../../ttf/amiri-regular.ttf');
 
-// Cairo comes from @expo-google-fonts/cairo. The other fonts come from ./ttf
-// through the generated ttfFonts map (see tools/generate-fonts.js).
 export const quranFonts = [
-  { key: 'cairo', label: 'Cairo (افتراضي)', family: 'Cairo_400Regular' },
-  ...(Object.keys(ttfFonts) as TtfFontFamily[]).map((family) => ({
-    key: family,
-    label: ttfFontMeta[family].label,
-    family,
-  })),
+  { key: QURAN_FONT_FAMILY, label: 'Amiri Regular', family: QURAN_FONT_FAMILY },
 ] as const;
 
 export type QuranFontKey = (typeof quranFonts)[number]['key'];
 
-export const quranFontMap = Object.fromEntries(
-  quranFonts.map((font) => [font.key, font.family]),
-) as Record<QuranFontKey, string>;
+export const quranFontMap = {
+  [QURAN_FONT_FAMILY]: QURAN_FONT_FAMILY,
+} as Record<QuranFontKey, string>;

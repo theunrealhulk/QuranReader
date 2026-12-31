@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, Pressable, ScrollView, StyleSheet, Switch, Modal, FlatList } from 'react-native';
+import { View, Text, Pressable, ScrollView, StyleSheet, Modal, FlatList } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/RootNavigator';
 import { BackButton, headerStyles } from '../components/BackButton';
-import { quranFonts, quranFontMap } from '../theme/fonts';
+import { QURAN_FONT_FAMILY } from '../theme/fonts';
 import { FIXED_LAYOUT_STYLE } from '../theme/layout';
 import { useSettings } from '../theme/settings';
 import {
@@ -16,50 +16,6 @@ import {
 } from '../utils/recitations';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Settings'>;
-
-const QUALITIES = ['منخفضة', 'متوسطة', 'عالية'];
-
-function SelectRow({
-  label,
-  value,
-  options,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  options: { label: string; value: string }[];
-  onChange: (v: string) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const selectedLabel = options.find((o) => o.value === value)?.label ?? value;
-  return (
-    <View style={styles.row}>
-      <Pressable style={styles.select} onPress={() => setOpen((v) => !v)}>
-        <Text style={styles.chev}>▾</Text>
-        <Text style={styles.selectValue} numberOfLines={1}>{selectedLabel}</Text>
-      </Pressable>
-      <Text style={styles.rowLabel}>{label}</Text>
-      {open ? (
-        <View style={styles.optionsInline}>
-          {options.map((opt) => (
-            <Pressable
-              key={opt.value}
-              style={[styles.optionChip, opt.value === value && styles.optionChipActive]}
-              onPress={() => {
-                onChange(opt.value);
-                setOpen(false);
-              }}
-            >
-              <Text style={[styles.optionChipText, opt.value === value && styles.optionChipTextActive]}>
-                {opt.label}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-      ) : null}
-    </View>
-  );
-}
 
 function ReciterSelect({
   value,
@@ -114,11 +70,8 @@ function ReciterSelect({
 }
 
 export function SettingsScreen({ navigation }: Props) {
-  const { quranFontKey, setQuranFontKey, reciterSubfolder, setReciterSubfolder } = useSettings();
+  const { reciterSubfolder, setReciterSubfolder } = useSettings();
   const [reciters, setReciters] = useState<Reciter[]>(FALLBACK_RECITERS);
-  const [quality, setQuality] = useState('عالية');
-  const [autoPlay, setAutoPlay] = useState(true);
-  const previewFontFamily = quranFontMap[quranFontKey];
 
   // Read the reciter list from everyayah.com; keep only Warsh reciters.
   useEffect(() => {
@@ -152,26 +105,9 @@ export function SettingsScreen({ navigation }: Props) {
       <ScrollView style={styles.scroll} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>نوع الخط</Text>
-          <Text style={styles.rowLabel}>نوع خط العرض</Text>
-          <View style={styles.optionsInline}>
-            {quranFonts.map((f) => {
-              const selected = f.key === quranFontKey;
-              return (
-                <Pressable
-                  key={f.key}
-                  style={[styles.optionChip, selected && styles.optionChipActive]}
-                  onPress={() => setQuranFontKey(f.key)}
-                >
-                  <Text style={[styles.optionChipText, selected && styles.optionChipTextActive]}>
-                    {f.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
           <View style={styles.previewBox}>
-            <Text style={styles.previewLabel}>معاينة الخط</Text>
-            <Text style={[styles.previewText, { fontFamily: previewFontFamily }]}>
+            <Text style={styles.previewLabel}>Amiri Regular</Text>
+            <Text style={[styles.previewText, { fontFamily: QURAN_FONT_FAMILY }]}>
               بِسْمِ اِ۬للَّهِ اِ۬لرَّحْمَٰنِ اِ۬لرَّحِيمِ
             </Text>
           </View>
@@ -209,28 +145,7 @@ export function SettingsScreen({ navigation }: Props) {
             reciters={reciters}
             onChange={setReciterSubfolder}
           />
-          <View style={styles.divider} />
-          <SelectRow
-            label="جودة الصوت"
-            value={quality}
-            options={QUALITIES.map((q) => ({ label: q, value: q }))}
-            onChange={setQuality}
-          />
-          <View style={styles.divider} />
-          <View style={styles.toggleRow}>
-            <Switch
-              value={autoPlay}
-              onValueChange={setAutoPlay}
-              trackColor={{ false: '#D5DFD9', true: '#1F6F4A' }}
-              thumbColor="#FFFFFF"
-            />
-            <Text style={styles.rowLabel}>التشغيل التلقائي</Text>
-          </View>
         </View>
-
-        <Pressable style={styles.saveBtn} onPress={() => navigation.goBack()}>
-          <Text style={styles.saveBtnText}>حفظ الإعدادات</Text>
-        </Pressable>
       </ScrollView>
     </SafeAreaView>
   );
@@ -332,18 +247,6 @@ const styles = StyleSheet.create({
     fontFamily: 'Cairo_400Regular',
   },
   reciterTextActive: { color: '#1F6F4A', fontFamily: 'Cairo_700Bold' },
-  optionsInline: { flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 8 },
-  optionChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-    backgroundColor: '#F6FAF8',
-    borderWidth: 1,
-    borderColor: '#E3ECE7',
-  },
-  optionChipActive: { backgroundColor: '#EAF4EE', borderColor: '#1F6F4A' },
-  optionChipText: { fontSize: 12, color: '#5A7A68', fontFamily: 'Cairo_400Regular' },
-  optionChipTextActive: { color: '#1F6F4A', fontFamily: 'Cairo_700Bold' },
   previewBox: {
     marginTop: 4,
     backgroundColor: '#F8FBF9',
@@ -368,7 +271,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     writingDirection: 'rtl',
   },
-  divider: { height: 1, backgroundColor: '#E8EFEA' },
   rangeItem: {
     backgroundColor: '#F8FBF9',
     borderRadius: 12,
@@ -397,19 +299,4 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   addRangeText: { color: '#1F6F4A', fontFamily: 'Cairo_500Medium', fontSize: 13 },
-  toggleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  saveBtn: {
-    marginTop: 4,
-    height: 52,
-    backgroundColor: '#1F6F4A',
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#000',
-    shadowOpacity: 0.12,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 3,
-  },
-  saveBtnText: { color: '#FFFFFF', fontSize: 18, fontFamily: 'Cairo_700Bold' },
 });

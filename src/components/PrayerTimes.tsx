@@ -1,17 +1,43 @@
-import React, { useEffect, useState } from 'react';
-import { View, Text, Pressable, StyleSheet } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState, View, Text, Pressable, StyleSheet } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { preload, setAudioModeAsync, useAudioPlayer } from 'expo-audio';
 import * as Location from 'expo-location';
 import {
   emptyPrayerTimes,
   formatTimeLeft,
   nextPrayer,
   parsePrayerTimes,
+  PRAYER_NAMES_AR,
   type PrayerTime,
 } from '../utils/prayerTimes';
 
 // Calculation method 21 in AlAdhan is the Ministry of Habous in Morocco.
 const MOROCCO_METHOD = 21;
 const TIMEOUT_MS = 8000;
+
+const ADHAN_URL = 'https://cdn.aladhan.com/audio/adhans/a1.mp3';
+// Fajr has an extra phrase ("As-salatu khayrun min an-nawm"), so it uses
+// AlAdhan's separate Fajr recording instead of the regular adhan.
+const FAJR_ADHAN_URL = 'https://cdn.aladhan.com/audio/adhans/fajr/f2-mansour-al-zahrani.mp3';
+const TOGGLES_KEY = 'quran-reader-adhan-toggles-v1';
+const PLAYED_KEY = 'quran-reader-adhan-played-v1';
+// A small grace window so a late app open or slow tick still catches the time.
+const GRACE_MINUTES = 2;
+
+function adhanUrlForPrayer(name: string): string {
+  return name === PRAYER_NAMES_AR[0] ? FAJR_ADHAN_URL : ADHAN_URL;
+}
+
+function todayKey(date: Date): string {
+  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+}
+
+function defaultToggles(): Record<string, boolean> {
+  const result: Record<string, boolean> = {};
+  for (const name of PRAYER_NAMES_AR) result[name] = true;
+  return result;
+}
 
 async function getCoordinates(): Promise<{ latitude: number; longitude: number } | null> {
   try {
@@ -69,13 +95,75 @@ export function PrayerTimes() {
   const [now, setNow] = useState(() => new Date());
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [toggles, setToggles] = useState<Record<string, boolean>>(defaultToggles);
+
+  const togglesRef = useRef(toggles);
+  const playedRef = useRef<Set<string>>(new Set());
+  const hydratedRef = useRef(false);
+  const player = useAudioPlayer(undefined);
 
   const dayKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
 
-  // Update the highlight when the time moves to the next prayer.
+  // Restore the saved per-prayer athan toggles and today's already-played list.
   useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 30000);
-    return () => clearInterval(timer);
+    let alive = true;
+    (async () => {
+      try {
+        const [rawToggles, rawPlayed] = await Promise.all([
+          AsyncStorage.getItem(TOGGLES_KEY),
+          AsyncStorage.getItem(PLAYED_KEY),
+        ]);
+        if (!alive) return;
+        if (rawToggles) {
+          const parsed = JSON.parse(rawToggles) as Record<string, unknown>;
+          const next = defaultToggles();
+          for (const name of PRAYER_NAMES_AR) {
+            if (typeof parsed[name] === 'boolean') next[name] = parsed[name];
+          }
+          togglesRef.current = next;
+          setToggles(next);
+        }
+        if (rawPlayed) {
+          const saved = JSON.parse(rawPlayed) as unknown;
+          if (Array.isArray(saved)) {
+            const prefix = `${todayKey(new Date())}:`;
+            playedRef.current = new Set(
+              saved.filter((key): key is string => typeof key === 'string' && key.startsWith(prefix)),
+            );
+          }
+        }
+      } catch {
+        // Keep the defaults on corrupt or unavailable storage.
+      } finally {
+        if (alive) hydratedRef.current = true;
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // Load both adhan files (regular and the different Fajr one) ahead of time.
+  useEffect(() => {
+    setAudioModeAsync({
+      playsInSilentMode: true,
+      shouldPlayInBackground: true,
+      interruptionMode: 'doNotMix',
+    }).catch(() => {});
+    Promise.resolve(preload({ uri: ADHAN_URL })).catch(() => {});
+    Promise.resolve(preload({ uri: FAJR_ADHAN_URL })).catch(() => {});
+  }, []);
+
+  // Check often enough to catch the exact prayer minute, and recheck on resume.
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 10000);
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') setNow(new Date());
+    });
+    return () => {
+      clearInterval(timer);
+      sub.remove();
+    };
   }, []);
 
   // Load the prayer times for the day. Load again at midnight or on retry.
@@ -106,35 +194,87 @@ export function PrayerTimes() {
     };
   }, [attempt, dayKey]);
 
+  const playAdhan = useCallback(
+    (name: string) => {
+      const uri = adhanUrlForPrayer(name);
+      Promise.resolve(player.replace({ uri }))
+        .then(() => player.play())
+        .catch(() => {});
+      Promise.resolve(preload({ uri })).catch(() => {});
+    },
+    [player],
+  );
+
+  const markPlayed = useCallback((key: string) => {
+    playedRef.current.add(key);
+    AsyncStorage.setItem(PLAYED_KEY, JSON.stringify([...playedRef.current])).catch(() => {});
+  }, []);
+
+  // Play the adhan once when a toggled-on prayer time arrives.
+  useEffect(() => {
+    if (!times || !hydratedRef.current) return;
+    const minutesNow = now.getHours() * 60 + now.getMinutes();
+    const day = todayKey(now);
+    for (const item of times) {
+      if (item.minutes === null) continue;
+      if (minutesNow < item.minutes || minutesNow > item.minutes + GRACE_MINUTES) continue;
+      if (!togglesRef.current[item.name]) continue;
+      const key = `${day}:${item.name}`;
+      if (playedRef.current.has(key)) continue;
+      markPlayed(key);
+      playAdhan(item.name);
+      break;
+    }
+  }, [times, now, toggles, markPlayed, playAdhan]);
+
+  const togglePrayer = useCallback((name: string) => {
+    const next = { ...togglesRef.current, [name]: !togglesRef.current[name] };
+    togglesRef.current = next;
+    setToggles(next);
+    AsyncStorage.setItem(TOGGLES_KEY, JSON.stringify(next)).catch(() => {});
+  }, []);
+
   const retry = () => setAttempt((count) => count + 1);
   const items = times ?? emptyPrayerTimes();
   const next = times ? nextPrayer(times, now) : null;
   const activeIndex = next ? next.index : -1;
 
   return (
-    <Pressable
-      onPress={failed ? retry : undefined}
-      style={styles.container}
-      accessibilityRole={failed ? 'button' : undefined}
-      accessibilityLabel="مواقيت الصلاة"
-    >
+    <View style={styles.container} accessibilityLabel="مواقيت الصلاة">
       <View style={styles.row}>
         {items.map((item, index) => {
-          const active = index === activeIndex;
+          const enabled = toggles[item.name] !== false;
+          const highlighted = index === activeIndex;
           return (
-            <View key={item.name} style={[styles.card, active && styles.cardActive]}>
-              <Text style={[styles.name, active && styles.textActive]}>{item.name}</Text>
-              <Text style={[styles.time, active && styles.textActive]}>{item.time}</Text>
-            </View>
+            <Pressable
+              key={item.name}
+              onPress={() => togglePrayer(item.name)}
+              style={[styles.card, highlighted && styles.cardActive]}
+              accessibilityRole="togglebutton"
+              accessibilityState={{ checked: enabled }}
+              accessibilityLabel={`${item.name} ${item.time} ${enabled ? 'الأذان مفعل' : 'الأذان معطل'}`}
+            >
+              {enabled ? <Text style={styles.speaker}>🔊</Text> : null}
+              <Text style={[styles.name, highlighted && styles.textActive]}>
+                {item.name}
+              </Text>
+              <Text style={[styles.time, highlighted && styles.textActive]}>
+                {item.time}
+              </Text>
+            </Pressable>
           );
         })}
       </View>
-      {next && times ? (
+      {failed ? (
+        <Pressable onPress={retry} accessibilityRole="button">
+          <Text style={styles.remaining}>تعذر تحميل المواقيت، اضغط لإعادة المحاولة</Text>
+        </Pressable>
+      ) : next && times ? (
         <Text style={styles.remaining}>
           {formatTimeLeft(times[next.index].name, next.minutesLeft)}
         </Text>
       ) : null}
-    </Pressable>
+    </View>
   );
 }
 
@@ -159,12 +299,20 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 8,
+    paddingTop: 24,
+    paddingBottom: 8,
     gap: 2,
   },
   cardActive: {
     backgroundColor: '#1F6F4A',
     borderColor: '#1F6F4A',
+  },
+  speaker: {
+    position: 'absolute',
+    top: 1,
+    right: 2,
+    fontSize: 22,
+    lineHeight: 24,
   },
   name: {
     fontSize: 18,
