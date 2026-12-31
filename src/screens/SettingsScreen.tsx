@@ -19,8 +19,6 @@ import {
   isWarshReciter,
   type Reciter,
 } from '../utils/recitations';
-import { setAudioModeAsync, useAudioPlayer } from 'expo-audio';
-
 type Props = NativeStackScreenProps<RootStackParamList, 'Settings'>;
 
 type PreviewQueue = { entries: { url: string }[]; index: number };
@@ -41,7 +39,7 @@ function ReciterSelect({
   const [previewPlaying, setPreviewPlaying] = useState(false);
 
   useEffect(() => {
-    setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
+    setAudioModeAsync({ playsInSilentMode: true }).catch(() => { });
     return () => {
       try {
         player.pause();
@@ -156,7 +154,7 @@ function AdhanTest() {
   const [playing, setPlaying] = useState<'fajr' | 'other' | null>(null);
 
   useEffect(() => {
-    setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
+    setAudioModeAsync({ playsInSilentMode: true }).catch(() => { });
     const sub = player.addListener('playbackStatusUpdate', (status) => {
       if (status.didJustFinish) setPlaying(null);
     });
@@ -165,11 +163,11 @@ function AdhanTest() {
 
   const play = (kind: 'fajr' | 'other') => {
     if (playing === kind) {
-      try { player.pause(); } catch {}
+      try { player.pause(); } catch { }
       setPlaying(null);
       return;
     }
-    try { player.pause(); } catch {}
+    try { player.pause(); } catch { }
     setPlaying(kind);
     const asset = kind === 'fajr' ? ADHAN_FAJR_ASSET : ADHAN_ASSET;
     Promise.resolve(player.replace(asset))
@@ -201,7 +199,7 @@ export function SettingsScreen({ navigation }: Props) {
         const warsh = list.filter((r) => isWarshReciter(r.subfolder));
         if (alive && warsh.length > 0) setReciters(warsh);
       })
-      .catch(() => {});
+      .catch(() => { });
     return () => {
       alive = false;
     };
