@@ -4,8 +4,14 @@
     "slug": "quran-reader",
     "version": "1.0.0",
     "orientation": "portrait",
+    "icon": "./assets/images/icon.png",
     "userInterfaceStyle": "light",
     "backgroundColor": "#F6FAF7",
+    "splash": {
+      "image": "./assets/images/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#F6FAF7"
+    },
     "assetBundlePatterns": [
       "**/*"
     ],
@@ -14,8 +20,18 @@
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#F6FAF7"
-      }
+        "foregroundImage": "./assets/images/adaptive-icon.png",
+        "backgroundColor": "#1F6F4A"
+      },
+      "permissions": [
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
+      ],
+      "package": "com.anonymous.quranreader"
     },
     "plugins": [
       "expo-font",

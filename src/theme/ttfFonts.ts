@@ -13,6 +13,7 @@ export const ttfFonts = {
   AdvertisingboldRegular: require('../../ttf/advertisingbold_regular.ttf'),
   AdwaAssalafBold: require('../../ttf/adwa-assalaf_bold.ttf'),
   AmiriRegular: require('../../ttf/amiri-regular.ttf'),
+  Digitalkhatt2: require('../../ttf/digitalkhatt2.otf'),
 } as const;
 
 export type TtfFontFamily = keyof typeof ttfFonts;
@@ -29,4 +30,5 @@ export const ttfFontMeta: Record<TtfFontFamily, { label: string; file: string }>
   AdvertisingboldRegular: { label: "advertisingbold_regular", file: "advertisingbold_regular.ttf" },
   AdwaAssalafBold: { label: "adwa-assalaf_bold", file: "adwa-assalaf_bold.ttf" },
   AmiriRegular: { label: "amiri-regular", file: "amiri-regular.ttf" },
+  Digitalkhatt2: { label: "digitalkhatt2", file: "digitalkhatt2.otf" },
 };
