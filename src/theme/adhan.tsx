@@ -24,6 +24,7 @@ import { pauseReadingAudio } from '../utils/readingAudio';
 import { registerBackgroundAdhanTask } from '../utils/backgroundAdhanTask';
 
 const ADHAN_ASSET = require('../../assets/sounds/adhan.mp3');
+const ADHAN_FAJR_ASSET = require('../../assets/sounds/adhan_fajr.mp3');
 const TOGGLES_KEY = 'quran-reader-adhan-toggles-v1';
 const PLAYED_KEY = 'quran-reader-adhan-played-v1';
 const GRACE_MINUTES = 2;
@@ -221,12 +222,13 @@ export function AdhanProvider({ children }: { children: React.ReactNode }) {
       markPlayed(key);
       pauseReadingAudio();
       setToast(`حان وقت صلاة ${item.name}`);
+      const adhanAsset = item.name === 'الفجر' ? ADHAN_FAJR_ASSET : ADHAN_ASSET;
       setAudioModeAsync({
         playsInSilentMode: true,
         shouldPlayInBackground: true,
         interruptionMode: 'doNotMix',
       }).catch(() => {});
-      Promise.resolve(player.replace(ADHAN_ASSET))
+      Promise.resolve(player.replace(adhanAsset))
         .then(() => player.play())
         .catch(() => {});
       // Hide the toast after a short time.

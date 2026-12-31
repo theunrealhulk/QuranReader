@@ -74,8 +74,38 @@ export function QiblaCompass() {
   useEffect(() => {
     let alive = true;
     let subscription: Location.LocationSubscription | null = null;
+    let watchdog: ReturnType<typeof setInterval> | null = null;
+    let lastHeadingUpdate = Date.now();
     setStatus('loading');
     setPlace(null);
+
+    const startHeading = async (onError: () => void) => {
+      try {
+        (subscription as Location.LocationSubscription | null)?.remove();
+      } catch {
+        // Ignore.
+      }
+      subscription = null;
+      try {
+        subscription = await Location.watchHeadingAsync(
+          (data) => {
+            if (!alive) return;
+            const degrees =
+              data.trueHeading >= 0 ? data.trueHeading : data.magHeading;
+            if (Number.isFinite(degrees) && degrees >= 0) {
+              lastHeadingUpdate = Date.now();
+              setHeading(degrees);
+            }
+          },
+          () => {
+            if (!alive) return;
+            onError();
+          }
+        );
+      } catch {
+        if (alive) onError();
+      }
+    };
 
     (async () => {
       try {
@@ -96,17 +126,24 @@ export function QiblaCompass() {
         const { latitude, longitude } = position.coords;
         setBearing(qiblaBearing(latitude, longitude));
 
-        // trueHeading needs location permission; fall back to magnetic north.
-        subscription = await Location.watchHeadingAsync((data) => {
-          if (!alive) return;
-          const degrees = data.trueHeading >= 0 ? data.trueHeading : data.magHeading;
-          if (degrees >= 0) setHeading(degrees);
+        // Start the compass subscription; recreate it if it stops updating.
+        await startHeading(() => {
+          if (alive) startHeading(() => {});
         });
         if (!alive) {
-          subscription.remove();
+          (subscription as Location.LocationSubscription | null)?.remove();
           return;
         }
         setStatus('ready');
+
+        // Watchdog: if no heading update for 2s, recreate the subscription.
+        watchdog = setInterval(() => {
+          if (!alive) return;
+          if (Date.now() - lastHeadingUpdate > 2000) {
+            lastHeadingUpdate = Date.now();
+            startHeading(() => {});
+          }
+        }, 1000);
 
         // Show the place name in Arabic.
         const name = await findArabicPlace(latitude, longitude);
@@ -119,7 +156,12 @@ export function QiblaCompass() {
 
     return () => {
       alive = false;
-      subscription?.remove();
+      if (watchdog) clearInterval(watchdog);
+      try {
+        (subscription as Location.LocationSubscription | null)?.remove();
+      } catch {
+        // Ignore.
+      }
     };
   }, [attempt]);
 

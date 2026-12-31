@@ -106,7 +106,7 @@ async function scheduleForDate(
         content: {
           title: 'حان وقت الصلاة',
           body: `${item.name} • ${item.time}`,
-          sound: 'adhan.mp3',
+          sound: item.name === 'الفجر' ? 'adhan_fajr.mp3' : 'adhan.mp3',
           data: { type: 'adhan', prayer: item.name },
           priority: 'high',
         },
