@@ -1,7 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { quranFontMap, QuranFontKey, QURAN_FONT_FAMILY } from './fonts';
-import { DEFAULT_RECITER_SUBFOLDER, isWarshReciter } from '../utils/recitations';
+import {
+  DEFAULT_RECITER_SUBFOLDER,
+  LEGACY_DEFAULT_RECITER_SUBFOLDER,
+  isWarshReciter,
+} from '../utils/recitations';
 
 export type ReaderMode = 'surah' | 'hizb' | 'robo' | 'thomn';
 
@@ -104,7 +108,9 @@ function sanitize(raw: StoredShape): ReaderState {
     quranFontKey: sanitizeFontKey(raw.quranFontKey),
     fontSize: clampInt(raw.fontSize, MIN_FONT, MAX_FONT, defaultState.fontSize),
     reciterSubfolder:
-      typeof raw.reciterSubfolder === 'string' && isWarshReciter(raw.reciterSubfolder)
+      typeof raw.reciterSubfolder === 'string' &&
+      isWarshReciter(raw.reciterSubfolder) &&
+      raw.reciterSubfolder !== LEGACY_DEFAULT_RECITER_SUBFOLDER
         ? raw.reciterSubfolder
         : DEFAULT_RECITER_SUBFOLDER,
   };
