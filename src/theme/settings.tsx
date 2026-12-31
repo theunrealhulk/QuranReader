@@ -20,6 +20,7 @@ export type ReaderProgress = {
   roboPos: number;
   thomnPos: number;
   scrollOffset: number;
+  lastPlayedKey: string | null;
 };
 
 export type ReaderState = {
@@ -47,6 +48,7 @@ function createDefaultProgress(): ReaderProgress {
     roboPos: 1,
     thomnPos: 1,
     scrollOffset: 0,
+    lastPlayedKey: null,
   };
 }
 
@@ -88,6 +90,10 @@ function sanitizeProgress(raw: Partial<ReaderProgress> | undefined): ReaderProgr
       typeof raw.scrollOffset === 'number' && Number.isFinite(raw.scrollOffset) && raw.scrollOffset >= 0
         ? raw.scrollOffset
         : 0,
+    lastPlayedKey:
+      typeof raw.lastPlayedKey === 'string' && raw.lastPlayedKey.length > 0
+        ? raw.lastPlayedKey
+        : null,
   };
 }
 
@@ -159,6 +165,7 @@ type SettingsContextValue = ReaderProgress & {
   ) => void;
   setFontSize: (size: number) => void;
   setScrollOffset: (offset: number) => void;
+  setLastPlayedKey: (key: string | null) => void;
 };
 
 const SettingsContext = createContext<SettingsContextValue | undefined>(undefined);
@@ -252,6 +259,8 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
           fontSize: Math.min(MAX_FONT, Math.max(MIN_FONT, Math.round(size))),
         })),
       setScrollOffset: (scrollOffset) => updateProgress((progress) => ({ ...progress, scrollOffset })),
+      setLastPlayedKey: (lastPlayedKey) =>
+        updateProgress((progress) => ({ ...progress, lastPlayedKey })),
     };
   }, [state, hydrated, update, updateProgress]);
 

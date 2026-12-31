@@ -105,6 +105,7 @@ type VerseLineProps = {
   fontFamily: string;
   isPlaying: boolean;
   isLastPlayed: boolean;
+  isResumeHighlighted: boolean;
   progress: number;
   onPressMarker: (surahNumber: number, aya: number) => void;
   onLineLayout: (key: string, segKey: string, y: number, height: number) => void;
@@ -251,6 +252,7 @@ const VerseLine = memo(function VerseLine({
   fontFamily,
   isPlaying,
   isLastPlayed,
+  isResumeHighlighted,
   progress,
   onPressMarker,
   onLineLayout,
@@ -302,7 +304,11 @@ const VerseLine = memo(function VerseLine({
 
   return (
     <View
-      style={[styles.verseLine, isPlaying && styles.verseLinePlaying]}
+      style={[
+        styles.verseLine,
+        isPlaying && styles.verseLinePlaying,
+        isResumeHighlighted && styles.verseLineResume,
+      ]}
       onLayout={(e) => {
         const { y, height } = e.nativeEvent.layout;
         onLineLayout(`${surahNumber}:${aya}`, segKey, y, height);
@@ -380,18 +386,21 @@ export function ReaderScreen({ navigation }: Props) {
     mode,
     fontSize,
     scrollOffset,
+    lastPlayedKey,
     hydrated,
     reciterSubfolder,
     setReaderSelection,
     setFontSize,
     setScrollOffset,
+    setLastPlayedKey,
   } = useSettings();
   const quranFontFamily = QURAN_FONT_FAMILY;
   const isFocused = useIsFocused();
   const [scrollEnabled, setScrollEnabled] = useState(true);
   const [picker, setPicker] = useState<PickerKind>(null);
   const [playingKey, setPlayingKey] = useState<string | null>(null);
-  const [lastPlayedKey, setLastPlayedKey] = useState<string | null>(null);
+  // Verse remembered as last recited gets a background until the next play.
+  const [resumeHighlightKey, setResumeHighlightKey] = useState<string | null>(null);
   const [playingProgress, setPlayingProgress] = useState(0);
   const [playingAll, setPlayingAll] = useState(false);
   const [restartVisible, setRestartVisible] = useState(false);
@@ -475,6 +484,8 @@ export function ReaderScreen({ navigation }: Props) {
   const playVerse = useCallback(
     (surahNumber: number, aya: number) => {
       const key = `${surahNumber}:${aya}`;
+      setResumeHighlightKey(null);
+      pendingRestoreKeyRef.current = null;
       if (playingKey === key && player.playing) {
         player.pause();
         queueRef.current = null;
@@ -510,7 +521,7 @@ export function ReaderScreen({ navigation }: Props) {
       player.replace({ uri: entries[0].url });
       player.play();
     },
-    [playingKey, player, reciterSubfolder, playingAll, restartVisible],
+    [playingKey, player, reciterSubfolder, playingAll, restartVisible, setLastPlayedKey],
   );
 
   const initialDistanceRef = useRef<number | null>(null);
@@ -519,6 +530,7 @@ export function ReaderScreen({ navigation }: Props) {
   const scrollOffsetRef = useRef(scrollOffset);
   const restoredRef = useRef(false);
   const pendingRestoreYRef = useRef<number | null>(null);
+  const pendingRestoreKeyRef = useRef<string | null>(null);
 
   // Layout of each verse line in the scroll content, to auto-scroll to the playing verse.
   const layoutRef = useRef<{
@@ -530,24 +542,36 @@ export function ReaderScreen({ navigation }: Props) {
 
   const handleLineLayout = useCallback((key: string, segKey: string, y: number, height: number) => {
     layoutRef.current.lines[key] = { segKey, y, height };
+    requestAnimationFrame(() => tryScrollToPending());
   }, []);
 
-  // Bring the playing verse to the middle of the screen when it is not fully visible.
-  const scrollToVerse = (key: string) => {
+  // Bring a verse to the middle of the screen when it is not fully visible.
+  const scrollToVerse = (key: string, force = false, animated = true) => {
     const { cardY, segments, lines } = layoutRef.current;
     const line = lines[key];
     const seg = line ? segments[line.segKey] : undefined;
     const viewH = viewportHRef.current;
-    if (!line || !seg || viewH <= 0) return;
+    if (!line || !seg || viewH <= 0) return false;
     const top = cardY + seg.y + seg.versesY + line.y;
     const bottom = top + line.height;
     const visibleTop = scrollOffsetRef.current;
     const visibleBottom = visibleTop + viewH;
     const margin = 16;
-    if (top >= visibleTop + margin && bottom <= visibleBottom - margin) return;
+    if (!force && top >= visibleTop + margin && bottom <= visibleBottom - margin) return true;
     const target = Math.max(0, top - Math.max(margin, (viewH - line.height) / 2));
-    scrollRef.current?.scrollTo({ y: target, animated: true });
+    scrollRef.current?.scrollTo({ y: target, animated });
     scrollOffsetRef.current = target;
+    return true;
+  };
+
+  // Scroll to the remembered last recited verse once its layout is ready.
+  const tryScrollToPending = () => {
+    const key = pendingRestoreKeyRef.current;
+    if (!key) return;
+    if (scrollToVerse(key, true, false)) {
+      pendingRestoreKeyRef.current = null;
+      setScrollOffset(scrollOffsetRef.current);
+    }
   };
 
   // Keep the playing verse on screen. Scroll when the playing verse changes.
@@ -559,17 +583,22 @@ export function ReaderScreen({ navigation }: Props) {
 
   const commitScroll = () => setScrollOffset(scrollOffsetRef.current);
 
-  // Restore the saved reading position once persisted state has loaded.
+  // Restore the saved state once persisted data has loaded. A remembered
+  // last recited verse gets a background and scrolls into view.
   useEffect(() => {
     if (hydrated && !restoredRef.current) {
       restoredRef.current = true;
-      if (scrollOffset > 0) {
+      if (lastPlayedKey) {
+        setResumeHighlightKey(lastPlayedKey);
+        pendingRestoreKeyRef.current = lastPlayedKey;
+        requestAnimationFrame(() => tryScrollToPending());
+      } else if (scrollOffset > 0) {
         scrollOffsetRef.current = scrollOffset;
         pendingRestoreYRef.current = scrollOffset;
         requestAnimationFrame(() => scrollRef.current?.scrollTo({ y: scrollOffset, animated: false }));
       }
     }
-  }, [hydrated, scrollOffset]);
+  }, [hydrated, scrollOffset, lastPlayedKey]);
 
   const handleContentSizeChange = () => {
     if (pendingRestoreYRef.current !== null) {
@@ -577,6 +606,7 @@ export function ReaderScreen({ navigation }: Props) {
       pendingRestoreYRef.current = null;
       scrollRef.current?.scrollTo({ y, animated: false });
     }
+    tryScrollToPending();
   };
 
   // Save position when leaving the screen.
@@ -602,6 +632,8 @@ export function ReaderScreen({ navigation }: Props) {
   const applySync = (sync: ReturnType<typeof syncSelectionForVerse>, selectedMode: ReaderMode) => {
     interruptedRef.current = null;
     setLastPlayedKey(null);
+    setResumeHighlightKey(null);
+    pendingRestoreKeyRef.current = null;
     setRestartVisible(false);
     setReaderSelection({ ...sync, mode: selectedMode });
     resetScroll();
@@ -638,6 +670,8 @@ export function ReaderScreen({ navigation }: Props) {
       setPlayingProgress(0);
       return;
     }
+    setResumeHighlightKey(null);
+    pendingRestoreKeyRef.current = null;
     if (interruptedRef.current) {
       const { entries, nextIndex } = interruptedRef.current;
       interruptedRef.current = null;
@@ -663,11 +697,13 @@ export function ReaderScreen({ navigation }: Props) {
     setPlayingProgress(0);
     player.replace({ uri: entries[0].url });
     player.play();
-  }, [playingAll, player, reciterSubfolder, segments]);
+  }, [playingAll, player, reciterSubfolder, segments, setLastPlayedKey]);
 
   // Start the whole selection again from its first verse.
   const playFromStart = useCallback(() => {
     interruptedRef.current = null;
+    setResumeHighlightKey(null);
+    pendingRestoreKeyRef.current = null;
     setRestartVisible(false);
     const entries = buildQueueEntries(reciterSubfolder, getSegmentVerses(segments));
     if (entries.length === 0) return;
@@ -678,7 +714,7 @@ export function ReaderScreen({ navigation }: Props) {
     setPlayingProgress(0);
     player.replace({ uri: entries[0].url });
     player.play();
-  }, [player, reciterSubfolder, segments]);
+  }, [player, reciterSubfolder, segments, setLastPlayedKey]);
 
   const { width: winWidth, height: winHeight } = useWindowDimensions();
   const BUTTON_SIZE = 42;
@@ -1051,6 +1087,7 @@ export function ReaderScreen({ navigation }: Props) {
                     fontFamily={quranFontFamily}
                     isPlaying={isPlaying}
                     isLastPlayed={lastPlayedKey === verseKey}
+                    isResumeHighlighted={resumeHighlightKey === verseKey}
                     progress={isPlaying ? playingProgress : 0}
                     onPressMarker={playVerse}
                     onLineLayout={handleLineLayout}
@@ -1216,6 +1253,9 @@ const styles = StyleSheet.create({
   },
   verseLinePlaying: {
     backgroundColor: '#E5E7EB',
+  },
+  verseLineResume: {
+    backgroundColor: '#FEF3C7',
   },
   highlightColor: {
     color: '#C2410C',
