@@ -2,6 +2,7 @@ import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from '
 import {
   View,
   Text,
+  ActivityIndicator,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -402,6 +403,10 @@ export function ReaderScreen({ navigation }: Props) {
   const [playingKey, setPlayingKey] = useState<string | null>(null);
   // Verse remembered as last recited gets a background until the next play.
   const [resumeHighlightKey, setResumeHighlightKey] = useState<string | null>(null);
+  // Render long content in small chunks so the screen stays responsive.
+  const VERSE_CHUNK_SIZE = 12;
+  const [visibleVerseCount, setVisibleVerseCount] = useState(VERSE_CHUNK_SIZE);
+  const segmentsRef = useRef<TextSegment[]>([]);
   const [playingProgress, setPlayingProgress] = useState(0);
   const [playingAll, setPlayingAll] = useState(false);
   const [restartVisible, setRestartVisible] = useState(false);
@@ -589,9 +594,14 @@ export function ReaderScreen({ navigation }: Props) {
       pendingRestoreKeyRef.current = null;
       restoreAttemptsRef.current = 0;
       setScrollOffset(scrollOffsetRef.current);
-    } else if (restoreAttemptsRef.current < 60) {
-      restoreAttemptsRef.current += 1;
-      requestAnimationFrame(() => tryScrollToPending());
+    } else {
+      // Load more content until the remembered verse is rendered.
+      const total = getSegmentVerses(segmentsRef.current).length;
+      setVisibleVerseCount((prev) => Math.min(total, prev + VERSE_CHUNK_SIZE));
+      if (restoreAttemptsRef.current < 60) {
+        restoreAttemptsRef.current += 1;
+        requestAnimationFrame(() => tryScrollToPending());
+      }
     }
   };
 
@@ -680,6 +690,46 @@ export function ReaderScreen({ navigation }: Props) {
     [reciterSubfolder, segments],
   );
   selectionEntriesRef.current = selectionEntries;
+  segmentsRef.current = segments;
+
+  const totalVerseCount = useMemo(() => getSegmentVerses(segments).length, [segments]);
+  const segmentVerseStarts = useMemo(() => {
+    let acc = 0;
+    return segments.map((seg) => {
+      const start = acc;
+      acc += seg.text.split('\n').length;
+      return start;
+    });
+  }, [segments]);
+  const verseIndexByKey = useMemo(() => {
+    const map = new Map<string, number>();
+    let idx = 0;
+    for (const seg of segments) {
+      seg.text.split('\n').forEach((line, lineIndex) => {
+        const parsed = splitVerseLine(line);
+        const aya = parsed.aya ?? seg.firstAya + lineIndex;
+        map.set(`${seg.surahNumber}:${aya}`, idx);
+        idx += 1;
+      });
+    }
+    return map;
+  }, [segments]);
+
+  // Start with a small chunk when the reading content changes.
+  useEffect(() => {
+    setVisibleVerseCount(VERSE_CHUNK_SIZE);
+  }, [segments]);
+
+  // Make sure a remembered last recited verse is included in the first render.
+  useEffect(() => {
+    if (!hydrated || restoredRef.current) return;
+    if (lastPlayedKey) {
+      const idx = verseIndexByKey.get(lastPlayedKey);
+      if (idx !== undefined) {
+        setVisibleVerseCount((prev) => Math.max(prev, idx + 1));
+      }
+    }
+  }, [hydrated, lastPlayedKey, verseIndexByKey]);
 
   // Play or pause the audio of all verses in the current selection.
   // After a verse tap, continue the selection after that verse.
@@ -1026,6 +1076,10 @@ export function ReaderScreen({ navigation }: Props) {
         onContentSizeChange={handleContentSizeChange}
         onScroll={(e) => {
           scrollOffsetRef.current = e.nativeEvent.contentOffset.y;
+          const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+          if (contentOffset.y + layoutMeasurement.height >= contentSize.height - 240) {
+            setVisibleVerseCount((prev) => Math.min(totalVerseCount, prev + VERSE_CHUNK_SIZE));
+          }
         }}
         onScrollEndDrag={commitScroll}
         onMomentumScrollEnd={commitScroll}
@@ -1043,6 +1097,8 @@ export function ReaderScreen({ navigation }: Props) {
           <Text style={styles.zoomHint}>قرّب إصبعين للتكبير / التصغير</Text>
           {segments.map((seg, index) => {
             const segKey = `${seg.surahNumber}-${seg.firstAya}-${index}`;
+            const segStart = segmentVerseStarts[index] ?? 0;
+            if (segStart >= visibleVerseCount) return null;
             return (
             <View
               key={segKey}
@@ -1093,6 +1149,7 @@ export function ReaderScreen({ navigation }: Props) {
                 }}
               >
                 {seg.text.split('\n').map((line, lineIndex) => {
+                if (segStart + lineIndex >= visibleVerseCount) return null;
                 const parsed = splitVerseLine(line);
                 const aya = parsed.aya ?? seg.firstAya + lineIndex;
                                 const verseKey = `${seg.surahNumber}:${aya}`;
@@ -1120,6 +1177,11 @@ export function ReaderScreen({ navigation }: Props) {
             </View>
             );
           })}
+          {visibleVerseCount < totalVerseCount ? (
+            <View style={{ paddingVertical: 16, alignItems: 'center' }}>
+              <ActivityIndicator size="small" color="#1F6F4A" />
+            </View>
+          ) : null}
         </View>
       </ScrollView>
 
