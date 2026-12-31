@@ -7,6 +7,10 @@ import { BackButton, headerStyles } from '../components/BackButton';
 import { QURAN_FONT_FAMILY } from '../theme/fonts';
 import { FIXED_LAYOUT_STYLE } from '../theme/layout';
 import { useSettings } from '../theme/settings';
+import { setAudioModeAsync, useAudioPlayer } from 'expo-audio';
+
+const ADHAN_ASSET = require('../../assets/sounds/adhan.mp3');
+const ADHAN_FAJR_ASSET = require('../../assets/sounds/adhan_fajr.mp3');
 import {
   FALLBACK_RECITERS,
   fetchReciters,
@@ -15,10 +19,11 @@ import {
   isWarshReciter,
   type Reciter,
 } from '../utils/recitations';
-import { setAudioModeAsync, useAudioPlayer } from 'expo-audio';
+
 
 const ADHAN_ASSET = require('../../assets/sounds/adhan.mp3');
 const ADHAN_FAJR_ASSET = require('../../assets/sounds/adhan_fajr.mp3');
+
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Settings'>;
 
@@ -41,6 +46,7 @@ function ReciterSelect({
 
   useEffect(() => {
     setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
+
     return () => {
       try {
         player.pause();
@@ -155,7 +161,8 @@ function AdhanTest() {
   const [playing, setPlaying] = useState<'fajr' | 'other' | null>(null);
 
   useEffect(() => {
-    setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
+
+    setAudioModeAsync({ playsInSilentMode: true }).catch(() => { });
     const sub = player.addListener('playbackStatusUpdate', (status) => {
       if (status.didJustFinish) setPlaying(null);
     });
@@ -164,11 +171,12 @@ function AdhanTest() {
 
   const play = (kind: 'fajr' | 'other') => {
     if (playing === kind) {
-      try { player.pause(); } catch {}
+
+      try { player.pause(); } catch { }
       setPlaying(null);
       return;
     }
-    try { player.pause(); } catch {}
+    try { player.pause(); } catch { }
     setPlaying(kind);
     const asset = kind === 'fajr' ? ADHAN_FAJR_ASSET : ADHAN_ASSET;
     Promise.resolve(player.replace(asset))
@@ -200,7 +208,7 @@ export function SettingsScreen({ navigation }: Props) {
         const warsh = list.filter((r) => isWarshReciter(r.subfolder));
         if (alive && warsh.length > 0) setReciters(warsh);
       })
-      .catch(() => {});
+      .catch(() => { });
     return () => {
       alive = false;
     };
@@ -405,4 +413,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   addRangeText: { color: '#1F6F4A', fontFamily: 'Cairo_500Medium', fontSize: 13 },
+  previewBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 8,
+    backgroundColor: '#EAF4EE',
+    alignItems: 'center',
+  },
+  previewBtnText: { color: '#1F6F4A', fontSize: 14, fontFamily: 'Cairo_700Bold' },
 });
