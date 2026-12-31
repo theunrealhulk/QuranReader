@@ -7,6 +7,9 @@ import { BackButton, headerStyles } from '../components/BackButton';
 import { QURAN_FONT_FAMILY } from '../theme/fonts';
 import { FIXED_LAYOUT_STYLE } from '../theme/layout';
 import { useSettings } from '../theme/settings';
+import { setAudioModeAsync, useAudioPlayer } from 'expo-audio';
+
+const ADHAN_ASSET = require('../../assets/sounds/adhan.mp3');
 import {
   FALLBACK_RECITERS,
   fetchReciters,
@@ -65,6 +68,43 @@ function ReciterSelect({
           </View>
         </Pressable>
       </Modal>
+    </View>
+  );
+}
+
+function AdhanTest() {
+  const player = useAudioPlayer(undefined, { updateInterval: 100 });
+  const [playing, setPlaying] = useState<'fajr' | 'other' | null>(null);
+
+  useEffect(() => {
+    setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
+    const sub = player.addListener('playbackStatusUpdate', (status) => {
+      if (status.didJustFinish) setPlaying(null);
+    });
+    return () => sub.remove();
+  }, [player]);
+
+  const play = (kind: 'fajr' | 'other') => {
+    if (playing === kind) {
+      try { player.pause(); } catch {}
+      setPlaying(null);
+      return;
+    }
+    try { player.pause(); } catch {}
+    setPlaying(kind);
+    Promise.resolve(player.replace(ADHAN_ASSET))
+      .then(() => player.play())
+      .catch(() => setPlaying(null));
+  };
+
+  return (
+    <View style={{ gap: 8 }}>
+      <Pressable style={styles.previewBtn} onPress={() => play('fajr')}>
+        <Text style={styles.previewBtnText}>{playing === 'fajr' ? '❚❚' : '🔊'} تجربة أذان الفجر</Text>
+      </Pressable>
+      <Pressable style={styles.previewBtn} onPress={() => play('other')}>
+        <Text style={styles.previewBtnText}>{playing === 'other' ? '❚❚' : '🔊'} تجربة أذان الصلوات</Text>
+      </Pressable>
     </View>
   );
 }
@@ -145,6 +185,11 @@ export function SettingsScreen({ navigation }: Props) {
             reciters={reciters}
             onChange={setReciterSubfolder}
           />
+        </View>
+
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>تجربة الأذان</Text>
+          <AdhanTest />
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -299,4 +344,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   addRangeText: { color: '#1F6F4A', fontFamily: 'Cairo_500Medium', fontSize: 13 },
+  previewBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 8,
+    backgroundColor: '#EAF4EE',
+    alignItems: 'center',
+  },
+  previewBtnText: { color: '#1F6F4A', fontSize: 14, fontFamily: 'Cairo_700Bold' },
 });
