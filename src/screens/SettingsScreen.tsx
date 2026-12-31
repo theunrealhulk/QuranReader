@@ -7,10 +7,6 @@ import { BackButton, headerStyles } from '../components/BackButton';
 import { QURAN_FONT_FAMILY } from '../theme/fonts';
 import { FIXED_LAYOUT_STYLE } from '../theme/layout';
 import { useSettings } from '../theme/settings';
-import { setAudioModeAsync, useAudioPlayer } from 'expo-audio';
-
-const ADHAN_ASSET = require('../../assets/sounds/adhan.mp3');
-const ADHAN_FAJR_ASSET = require('../../assets/sounds/adhan_fajr.mp3');
 import {
   FALLBACK_RECITERS,
   fetchReciters,
@@ -19,7 +15,7 @@ import {
   isWarshReciter,
   type Reciter,
 } from '../utils/recitations';
-
+import { setAudioModeAsync, useAudioPlayer } from 'expo-audio';
 
 const ADHAN_ASSET = require('../../assets/sounds/adhan.mp3');
 const ADHAN_FAJR_ASSET = require('../../assets/sounds/adhan_fajr.mp3');
