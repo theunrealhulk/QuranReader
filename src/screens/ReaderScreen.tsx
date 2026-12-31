@@ -19,6 +19,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useIsFocused } from '@react-navigation/native';
+import { registerReadingAudioPause } from '../utils/readingAudio';
 import { setAudioModeAsync, useAudioPlayer } from 'expo-audio';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { RootStackParamList } from '../navigation/RootNavigator';
@@ -407,6 +408,19 @@ export function ReaderScreen({ navigation }: Props) {
   useEffect(() => {
     setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
   }, []);
+
+  // Let the adhan manager pause verse audio when a prayer time arrives.
+  useEffect(() => {
+    const unregister = registerReadingAudioPause(() => {
+      if (player.playing) player.pause();
+      queueRef.current = null;
+      setPlayingKey(null);
+      setPlayingAll(false);
+      setPlayingProgress(0);
+      setRestartVisible(false);
+    });
+    return unregister;
+  }, [player]);
 
   // Keep the screen on while the reading screen is shown.
   useEffect(() => {
