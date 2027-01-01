@@ -455,12 +455,4 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   addRangeText: { color: '#1F6F4A', fontFamily: 'Cairo_500Medium', fontSize: 13 },
-  previewBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 8,
-    backgroundColor: '#EAF4EE',
-    alignItems: 'center',
-  },
-  previewBtnText: { color: '#1F6F4A', fontSize: 14, fontFamily: 'Cairo_700Bold' },
 });
