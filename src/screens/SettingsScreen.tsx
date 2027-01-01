@@ -20,7 +20,7 @@ import { applyPlaybackAudioMode } from '../utils/audioMode';
 
 const ADHAN_ASSET = require('../../assets/sounds/adhan.mp3');
 const ADHAN_FAJR_ASSET = require('../../assets/sounds/adhan_fajr.mp3');
-const ADHAN_DURATION_SEC = 60;
+const ADHAN_DURATIONS = { fajr: 90, other: 87 } as const;
 
 function formatClock(totalSec: number): string {
   const sec = Math.max(0, Math.ceil(totalSec));
@@ -162,7 +162,7 @@ function ReciterSelect({
 function AdhanTest() {
   const player = useAudioPlayer(undefined, { updateInterval: 100 });
   const [playing, setPlaying] = useState<'fajr' | 'other' | null>(null);
-  const [remaining, setRemaining] = useState(ADHAN_DURATION_SEC);
+  const [remaining, setRemaining] = useState<number>(ADHAN_DURATIONS.other);
   const playingRef = useRef(playing);
 
   useEffect(() => {
@@ -174,14 +174,13 @@ function AdhanTest() {
     const sub = player.addListener('playbackStatusUpdate', (status) => {
       if (status.didJustFinish) {
         setPlaying(null);
-        setRemaining(ADHAN_DURATION_SEC);
+        setRemaining(ADHAN_DURATIONS.other);
         return;
       }
       if (!playingRef.current) return;
+      const fallback = ADHAN_DURATIONS[playingRef.current];
       const total =
-        typeof status.duration === 'number' && status.duration > 0
-          ? status.duration
-          : ADHAN_DURATION_SEC;
+        typeof status.duration === 'number' && status.duration > 0 ? status.duration : fallback;
       const current = typeof status.currentTime === 'number' ? status.currentTime : 0;
       setRemaining(Math.max(0, total - current));
     });
@@ -193,12 +192,12 @@ function AdhanTest() {
 
       try { player.pause(); } catch { }
       setPlaying(null);
-      setRemaining(ADHAN_DURATION_SEC);
+      setRemaining(ADHAN_DURATIONS.other);
       return;
     }
     try { player.pause(); } catch { }
     setPlaying(kind);
-    setRemaining(ADHAN_DURATION_SEC);
+    setRemaining(ADHAN_DURATIONS[kind]);
     const asset = kind === 'fajr' ? ADHAN_FAJR_ASSET : ADHAN_ASSET;
     Promise.resolve(player.replace(asset))
       .then(() => player.play())
@@ -207,7 +206,7 @@ function AdhanTest() {
 
   const label = (kind: 'fajr' | 'other', name: string) => {
     const active = playing === kind;
-    const time = formatClock(active ? remaining : ADHAN_DURATION_SEC);
+    const time = formatClock(active ? remaining : ADHAN_DURATIONS[kind]);
     return active ? `❚❚ إيقاف · ${time}` : `🔊 ${name} · ${time}`;
   };
 
