@@ -253,7 +253,7 @@ export function AdhanProvider({ children }: { children: React.ReactNode }) {
     if (!isNativeAdhanAvailable()) {
       const duration = setTimeout(() => {
         if (alive) setActivePrayer(null);
-      }, 60 * 1000);
+      }, 95 * 1000);
       return () => {
         alive = false;
         clearTimeout(duration);
