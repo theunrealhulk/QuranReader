@@ -20,7 +20,7 @@ import { applyPlaybackAudioMode } from '../utils/audioMode';
 
 const ADHAN_ASSET = require('../../assets/sounds/adhan.mp3');
 const ADHAN_FAJR_ASSET = require('../../assets/sounds/adhan_fajr.mp3');
-const ADHAN_DURATIONS = { fajr: 184, other: 124 } as const;
+const ADHAN_DURATIONS = { fajr: 177, other: 124 } as const;
 
 function formatClock(totalSec: number): string {
   const sec = Math.max(0, Math.ceil(totalSec));
