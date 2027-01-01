@@ -20,6 +20,13 @@ import { applyPlaybackAudioMode } from '../utils/audioMode';
 
 const ADHAN_ASSET = require('../../assets/sounds/adhan.mp3');
 const ADHAN_FAJR_ASSET = require('../../assets/sounds/adhan_fajr.mp3');
+const ADHAN_DURATION_SEC = 90;
+
+function formatClock(totalSec: number): string {
+  const sec = Math.max(0, Math.ceil(totalSec));
+  const min = Math.floor(sec / 60);
+  return `${min}:${String(sec % 60).padStart(2, '0')}`;
+}
 
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Settings'>;
@@ -155,11 +162,28 @@ function ReciterSelect({
 function AdhanTest() {
   const player = useAudioPlayer(undefined, { updateInterval: 100 });
   const [playing, setPlaying] = useState<'fajr' | 'other' | null>(null);
+  const [remaining, setRemaining] = useState(ADHAN_DURATION_SEC);
+  const playingRef = useRef(playing);
+
+  useEffect(() => {
+    playingRef.current = playing;
+  }, [playing]);
 
   useEffect(() => {
     applyPlaybackAudioMode().catch(() => {});
     const sub = player.addListener('playbackStatusUpdate', (status) => {
-      if (status.didJustFinish) setPlaying(null);
+      if (status.didJustFinish) {
+        setPlaying(null);
+        setRemaining(ADHAN_DURATION_SEC);
+        return;
+      }
+      if (!playingRef.current) return;
+      const total =
+        typeof status.duration === 'number' && status.duration > 0
+          ? status.duration
+          : ADHAN_DURATION_SEC;
+      const current = typeof status.currentTime === 'number' ? status.currentTime : 0;
+      setRemaining(Math.max(0, total - current));
     });
     return () => sub.remove();
   }, [player]);
@@ -169,23 +193,31 @@ function AdhanTest() {
 
       try { player.pause(); } catch { }
       setPlaying(null);
+      setRemaining(ADHAN_DURATION_SEC);
       return;
     }
     try { player.pause(); } catch { }
     setPlaying(kind);
+    setRemaining(ADHAN_DURATION_SEC);
     const asset = kind === 'fajr' ? ADHAN_FAJR_ASSET : ADHAN_ASSET;
     Promise.resolve(player.replace(asset))
       .then(() => player.play())
       .catch(() => setPlaying(null));
   };
 
+  const label = (kind: 'fajr' | 'other', name: string) => {
+    const active = playing === kind;
+    const time = formatClock(active ? remaining : ADHAN_DURATION_SEC);
+    return active ? `❚❚ إيقاف · ${time}` : `🔊 ${name} · ${time}`;
+  };
+
   return (
     <View style={{ gap: 8 }}>
-      <Pressable style={styles.previewBtn} onPress={() => play('fajr')}>
-        <Text style={styles.previewBtnText}>{playing === 'fajr' ? '❚❚' : '🔊'} تجربة أذان الفجر</Text>
+      <Pressable style={styles.adhanTestBtn} onPress={() => play('fajr')}>
+        <Text style={styles.adhanTestBtnText}>{label('fajr', 'تجربة أذان الفجر')}</Text>
       </Pressable>
-      <Pressable style={styles.previewBtn} onPress={() => play('other')}>
-        <Text style={styles.previewBtnText}>{playing === 'other' ? '❚❚' : '🔊'} تجربة أذان الصلوات</Text>
+      <Pressable style={styles.adhanTestBtn} onPress={() => play('other')}>
+        <Text style={styles.adhanTestBtnText}>{label('other', 'تجربة أذان الصلوات')}</Text>
       </Pressable>
     </View>
   );
@@ -356,6 +388,22 @@ const styles = StyleSheet.create({
     backgroundColor: '#EAF4EE',
   },
   previewBtnText: { color: '#1F6F4A', fontSize: 14, fontFamily: 'Cairo_700Bold' },
+  adhanTestBtn: {
+    minHeight: 46,
+    borderRadius: 10,
+    backgroundColor: '#EAF4EE',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  adhanTestBtnText: {
+    color: '#1F6F4A',
+    fontSize: 15,
+    fontFamily: 'Cairo_700Bold',
+    textAlign: 'center',
+    writingDirection: 'rtl',
+  },
   previewBox: {
     marginTop: 4,
     backgroundColor: '#F8FBF9',
