@@ -2,8 +2,6 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import { AppState, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
-import { setAudioModeAsync, useAudioPlayer } from 'expo-audio';
-import * as Location from 'expo-location';
 import {
   fetchPrayerTimes,
   nextPrayer,
@@ -12,22 +10,27 @@ import {
   type PrayerTime,
 } from '../utils/prayerTimes';
 import {
-  ADHAN_CHANNEL_ID,
   defaultToggles,
   ensureAdhanChannel,
+  dismissAdhanNotifications,
   getAdhanCoordinates,
-  loadAdhanToggles,
   saveAdhanToggles,
   scheduleAdhanNotifications,
+  STOP_ADHAN_ACTION,
 } from '../utils/adhanScheduler';
 import { pauseReadingAudio } from '../utils/readingAudio';
 import { registerBackgroundAdhanTask } from '../utils/backgroundAdhanTask';
+import { applyPlaybackAudioMode } from '../utils/audioMode';
+import {
+  isNativeAdhanAvailable,
+  isNativeAdhanPlaying,
+  playNativeAdhan,
+  stopNativeAdhan,
+} from '../utils/adhanAlarm';
 
-const ADHAN_ASSET = require('../../assets/sounds/adhan.mp3');
-const ADHAN_FAJR_ASSET = require('../../assets/sounds/adhan_fajr.mp3');
 const TOGGLES_KEY = 'quran-reader-adhan-toggles-v1';
 const PLAYED_KEY = 'quran-reader-adhan-played-v1';
-const GRACE_MINUTES = 2;
+const ADHAN_MAX_MS = 6 * 60 * 1000;
 
 type AdhanContextValue = {
   times: PrayerTime[] | null;
@@ -67,14 +70,13 @@ export function AdhanProvider({ children }: { children: React.ReactNode }) {
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [toggles, setToggles] = useState<Record<string, boolean>>(defaultToggles());
-  const [toast, setToast] = useState<string | null>(null);
+  const [activePrayer, setActivePrayer] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
 
   const togglesRef = useRef(toggles);
   const playedRef = useRef<Set<string>>(new Set());
   const hydratedRef = useRef(false);
   const coordsRef = useRef<{ latitude: number; longitude: number } | null>(null);
-  const player = useAudioPlayer(undefined);
 
   // Keep the ref in sync with the latest toggles.
   useEffect(() => {
@@ -134,17 +136,13 @@ export function AdhanProvider({ children }: { children: React.ReactNode }) {
       } catch {
         // Ignore.
       }
-      await ensureAdhanChannel();
-      setAudioModeAsync({
-        playsInSilentMode: true,
-        shouldPlayInBackground: true,
-        interruptionMode: 'doNotMix',
-      }).catch(() => {});
+      ensureAdhanChannel().catch(() => {});
+      applyPlaybackAudioMode().catch(() => {});
     })();
     Notifications.setNotificationHandler({
       handleNotification: async () => ({
         shouldShowAlert: true,
-        shouldPlaySound: false,
+        shouldPlaySound: Platform.OS !== 'android',
         shouldSetBadge: false,
         shouldShowBanner: true,
         shouldShowList: true,
@@ -153,9 +151,23 @@ export function AdhanProvider({ children }: { children: React.ReactNode }) {
     registerBackgroundAdhanTask().catch(() => {});
   }, []);
 
+  // Fallback stop action for platforms without the native adhan player.
+  useEffect(() => {
+    const sub = Notifications.addNotificationResponseReceivedListener((response) => {
+      const data = response.notification.request.content.data as Record<string, unknown> | undefined;
+      if (!data || data.type !== 'adhan') return;
+      if (response.actionIdentifier === STOP_ADHAN_ACTION) {
+        stopNativeAdhan();
+        dismissAdhanNotifications().catch(() => {});
+        setActivePrayer(null);
+      }
+    });
+    return () => sub.remove();
+  }, []);
+
   // Tick the clock and refresh on app resume.
   useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 10000);
+    const timer = setInterval(() => setNow(new Date()), 1000);
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active') setNow(new Date());
     });
@@ -196,9 +208,7 @@ export function AdhanProvider({ children }: { children: React.ReactNode }) {
     };
   }, [attempt, dayKey]);
 
-  // Keep dayKey referenced for reloads above.
-
-  // Schedule notifications whenever times or toggles change.
+  // Schedule the adhan alarms whenever times or toggles change.
   useEffect(() => {
     if (!times || !hydrated) return;
     scheduleAdhanNotifications().catch(() => {});
@@ -209,33 +219,69 @@ export function AdhanProvider({ children }: { children: React.ReactNode }) {
     AsyncStorage.setItem(PLAYED_KEY, JSON.stringify([...playedRef.current])).catch(() => {});
   }, []);
 
-  // Play the adhan in the app when a prayer time arrives.
+  const stopAdhan = useCallback(() => {
+    stopNativeAdhan();
+    dismissAdhanNotifications().catch(() => {});
+    setActivePrayer(null);
+  }, []);
+
+  // Play the adhan only at the current prayer time.
   useEffect(() => {
     if (!times || !hydratedRef.current) return;
     const minutesNow = now.getHours() * 60 + now.getMinutes();
     for (const item of times) {
       if (item.minutes === null) continue;
-      if (minutesNow < item.minutes || minutesNow > item.minutes + GRACE_MINUTES) continue;
+      if (minutesNow !== item.minutes) continue;
       if (!togglesRef.current[item.name]) continue;
       const key = `${todayKey(now)}:${item.name}`;
       if (playedRef.current.has(key)) continue;
       markPlayed(key);
       pauseReadingAudio();
-      setToast(`حان وقت صلاة ${item.name}`);
-      const adhanAsset = item.name === 'الفجر' ? ADHAN_FAJR_ASSET : ADHAN_ASSET;
-      setAudioModeAsync({
-        playsInSilentMode: true,
-        shouldPlayInBackground: true,
-        interruptionMode: 'doNotMix',
-      }).catch(() => {});
-      Promise.resolve(player.replace(adhanAsset))
-        .then(() => player.play())
-        .catch(() => {});
-      // Hide the toast after a short time.
-      setTimeout(() => setToast(null), 6000);
+      setActivePrayer(item.name);
+      if (Platform.OS === 'android') {
+        playNativeAdhan(item.name, item.name === 'الفجر' ? 'adhan_fajr' : 'adhan');
+      }
       break;
     }
-  }, [times, now, toggles, markPlayed, player]);
+  }, [times, now, toggles, markPlayed]);
+
+  // Hide the in-app banner when the adhan ends or is stopped.
+  useEffect(() => {
+    if (!activePrayer) return;
+    let alive = true;
+
+    if (!isNativeAdhanAvailable()) {
+      const duration = setTimeout(() => {
+        if (alive) setActivePrayer(null);
+      }, 3 * 60 * 1000);
+      return () => {
+        alive = false;
+        clearTimeout(duration);
+      };
+    }
+
+    let sawPlaying = false;
+    let checks = 0;
+    const interval = setInterval(async () => {
+      const playing = await isNativeAdhanPlaying();
+      if (!alive) return;
+      checks += 1;
+      if (playing) {
+        sawPlaying = true;
+      } else if (sawPlaying || checks > 5) {
+        setActivePrayer(null);
+      }
+    }, 700);
+    const safety = setTimeout(() => {
+      if (alive) setActivePrayer(null);
+    }, ADHAN_MAX_MS);
+
+    return () => {
+      alive = false;
+      clearInterval(interval);
+      clearTimeout(safety);
+    };
+  }, [activePrayer]);
 
   const togglePrayer = useCallback((name: string) => {
     const next = { ...togglesRef.current, [name]: !togglesRef.current[name] };
@@ -261,10 +307,13 @@ export function AdhanProvider({ children }: { children: React.ReactNode }) {
   return (
     <AdhanContext.Provider value={value}>
       {children}
-      {toast ? (
-        <View style={styles.toastWrap} pointerEvents="none">
-          <View style={styles.toast}>
-            <Text style={styles.toastText}>{toast}</Text>
+      {activePrayer ? (
+        <View style={styles.bannerWrap} pointerEvents="box-none">
+          <View style={styles.banner}>
+            <Text style={styles.bannerText}>حان وقت صلاة {activePrayer}</Text>
+            <Pressable onPress={stopAdhan} style={styles.stopButton} accessibilityRole="button">
+              <Text style={styles.stopButtonText}>إيقاف الأذان</Text>
+            </Pressable>
           </View>
         </View>
       ) : null}
@@ -273,7 +322,7 @@ export function AdhanProvider({ children }: { children: React.ReactNode }) {
 }
 
 const styles = StyleSheet.create({
-  toastWrap: {
+  bannerWrap: {
     position: 'absolute',
     top: 60,
     left: 0,
@@ -281,15 +330,32 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     zIndex: 9999,
   },
-  toast: {
+  banner: {
     backgroundColor: '#1F6F4A',
     paddingHorizontal: 16,
     paddingVertical: 10,
     borderRadius: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    maxWidth: '92%',
   },
-  toastText: {
+  bannerText: {
     color: '#FFFFFF',
     fontSize: 16,
     fontFamily: 'Cairo_600SemiBold',
+    writingDirection: 'rtl',
+  },
+  stopButton: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  stopButtonText: {
+    color: '#1F6F4A',
+    fontSize: 14,
+    fontFamily: 'Cairo_700Bold',
+    writingDirection: 'rtl',
   },
 });
