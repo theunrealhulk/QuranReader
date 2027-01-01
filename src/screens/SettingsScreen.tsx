@@ -15,10 +15,18 @@ import {
   isWarshReciter,
   type Reciter,
 } from '../utils/recitations';
-import { setAudioModeAsync, useAudioPlayer } from 'expo-audio';
+import { useAudioPlayer } from 'expo-audio';
+import { applyPlaybackAudioMode } from '../utils/audioMode';
 
 const ADHAN_ASSET = require('../../assets/sounds/adhan.mp3');
 const ADHAN_FAJR_ASSET = require('../../assets/sounds/adhan_fajr.mp3');
+const ADHAN_DURATIONS = { fajr: 150, other: 124 } as const;
+
+function formatClock(totalSec: number): string {
+  const sec = Math.max(0, Math.ceil(totalSec));
+  const min = Math.floor(sec / 60);
+  return `${min}:${String(sec % 60).padStart(2, '0')}`;
+}
 
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Settings'>;
@@ -41,8 +49,7 @@ function ReciterSelect({
   const [previewPlaying, setPreviewPlaying] = useState(false);
 
   useEffect(() => {
-    setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
-
+    applyPlaybackAudioMode().catch(() => {});
     return () => {
       try {
         player.pause();
@@ -155,12 +162,27 @@ function ReciterSelect({
 function AdhanTest() {
   const player = useAudioPlayer(undefined, { updateInterval: 100 });
   const [playing, setPlaying] = useState<'fajr' | 'other' | null>(null);
+  const [remaining, setRemaining] = useState<number>(ADHAN_DURATIONS.other);
+  const playingRef = useRef(playing);
 
   useEffect(() => {
+    playingRef.current = playing;
+  }, [playing]);
 
-    setAudioModeAsync({ playsInSilentMode: true }).catch(() => { });
+  useEffect(() => {
+    applyPlaybackAudioMode().catch(() => {});
     const sub = player.addListener('playbackStatusUpdate', (status) => {
-      if (status.didJustFinish) setPlaying(null);
+      if (status.didJustFinish) {
+        setPlaying(null);
+        setRemaining(ADHAN_DURATIONS.other);
+        return;
+      }
+      if (!playingRef.current) return;
+      const fallback = ADHAN_DURATIONS[playingRef.current];
+      const total =
+        typeof status.duration === 'number' && status.duration > 0 ? status.duration : fallback;
+      const current = typeof status.currentTime === 'number' ? status.currentTime : 0;
+      setRemaining(Math.max(0, total - current));
     });
     return () => sub.remove();
   }, [player]);
@@ -170,23 +192,31 @@ function AdhanTest() {
 
       try { player.pause(); } catch { }
       setPlaying(null);
+      setRemaining(ADHAN_DURATIONS.other);
       return;
     }
     try { player.pause(); } catch { }
     setPlaying(kind);
+    setRemaining(ADHAN_DURATIONS[kind]);
     const asset = kind === 'fajr' ? ADHAN_FAJR_ASSET : ADHAN_ASSET;
     Promise.resolve(player.replace(asset))
       .then(() => player.play())
       .catch(() => setPlaying(null));
   };
 
+  const label = (kind: 'fajr' | 'other', name: string) => {
+    const active = playing === kind;
+    const time = formatClock(active ? remaining : ADHAN_DURATIONS[kind]);
+    return active ? `❚❚ إيقاف · ${time}` : `🔊 ${name} · ${time}`;
+  };
+
   return (
     <View style={{ gap: 8 }}>
-      <Pressable style={styles.previewBtn} onPress={() => play('fajr')}>
-        <Text style={styles.previewBtnText}>{playing === 'fajr' ? '❚❚' : '🔊'} تجربة أذان الفجر</Text>
+      <Pressable style={styles.adhanTestBtn} onPress={() => play('fajr')}>
+        <Text style={styles.adhanTestBtnText}>{label('fajr', 'تجربة أذان الفجر')}</Text>
       </Pressable>
-      <Pressable style={styles.previewBtn} onPress={() => play('other')}>
-        <Text style={styles.previewBtnText}>{playing === 'other' ? '❚❚' : '🔊'} تجربة أذان الصلوات</Text>
+      <Pressable style={styles.adhanTestBtn} onPress={() => play('other')}>
+        <Text style={styles.adhanTestBtnText}>{label('other', 'تجربة أذان الصلوات')}</Text>
       </Pressable>
     </View>
   );
@@ -357,6 +387,22 @@ const styles = StyleSheet.create({
     backgroundColor: '#EAF4EE',
   },
   previewBtnText: { color: '#1F6F4A', fontSize: 14, fontFamily: 'Cairo_700Bold' },
+  adhanTestBtn: {
+    minHeight: 46,
+    borderRadius: 10,
+    backgroundColor: '#EAF4EE',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  adhanTestBtnText: {
+    color: '#1F6F4A',
+    fontSize: 15,
+    fontFamily: 'Cairo_700Bold',
+    textAlign: 'center',
+    writingDirection: 'rtl',
+  },
   previewBox: {
     marginTop: 4,
     backgroundColor: '#F8FBF9',
@@ -409,12 +455,4 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   addRangeText: { color: '#1F6F4A', fontFamily: 'Cairo_500Medium', fontSize: 13 },
-  previewBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 8,
-    backgroundColor: '#EAF4EE',
-    alignItems: 'center',
-  },
-  previewBtnText: { color: '#1F6F4A', fontSize: 14, fontFamily: 'Cairo_700Bold' },
 });
