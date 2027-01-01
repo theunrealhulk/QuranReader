@@ -21,7 +21,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useIsFocused } from '@react-navigation/native';
 import { registerReadingAudioPause } from '../utils/readingAudio';
-import { setAudioModeAsync, useAudioPlayer } from 'expo-audio';
+import { useAudioPlayer } from 'expo-audio';
+import { applyPlaybackAudioMode } from '../utils/audioMode';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { RootStackParamList } from '../navigation/RootNavigator';
 import { BackButton, headerStyles } from '../components/BackButton';
@@ -418,9 +419,9 @@ export function ReaderScreen({ navigation }: Props) {
   // Entries of the whole current selection, used when a verse playback ends.
   const selectionEntriesRef = useRef<QueueEntry[]>([]);
 
-  // Let the verse audio play on iOS when the silent switch is on.
+  // Keep background playback on so adhan playback is not paused.
   useEffect(() => {
-    setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
+    applyPlaybackAudioMode().catch(() => {});
   }, []);
 
   // Let the adhan manager pause verse audio when a prayer time arrives.

@@ -7,10 +7,18 @@ import {
   PRAYER_NAMES_AR,
   type PrayerTime,
 } from './prayerTimes';
+import {
+  isNativeAdhanAvailable,
+  scheduleNativeAlarms,
+  type NativeAdhanAlarm,
+} from './adhanAlarm';
 
 export const ADHAN_CHANNEL_ID = 'adhan-times';
+export const ADHAN_CATEGORY_ID = 'adhan-controls';
+export const STOP_ADHAN_ACTION = 'STOP_ADHAN';
 const TOGGLES_KEY = 'quran-reader-adhan-toggles-v1';
 const GRACE_MINUTES = 2;
+const SCHEDULE_DAYS = 7;
 
 export function defaultToggles(): Record<string, boolean> {
   const result: Record<string, boolean> = {};
@@ -77,12 +85,41 @@ export async function ensureAdhanChannel(): Promise<void> {
   }
 }
 
+// Fallback for platforms without the native adhan player.
+export async function ensureAdhanCategory(): Promise<void> {
+  try {
+    await Notifications.setNotificationCategoryAsync(ADHAN_CATEGORY_ID, [
+      {
+        identifier: STOP_ADHAN_ACTION,
+        buttonTitle: 'إيقاف الأذان',
+        options: { opensAppToForeground: true },
+      },
+    ]);
+  } catch {
+    // Ignore.
+  }
+}
+
 async function cancelScheduledAdhanNotifications(): Promise<void> {
   try {
     const scheduled = await Notifications.getAllScheduledNotificationsAsync();
     for (const item of scheduled) {
       if (item.content?.data && (item.content.data as any)?.type === 'adhan') {
         await Notifications.cancelScheduledNotificationAsync(item.identifier);
+      }
+    }
+  } catch {
+    // Ignore.
+  }
+}
+
+export async function dismissAdhanNotifications(): Promise<void> {
+  try {
+    const presented = await Notifications.getPresentedNotificationsAsync();
+    for (const item of presented) {
+      const data = item.request?.content?.data as Record<string, unknown> | undefined;
+      if (data && data.type === 'adhan') {
+        await Notifications.dismissNotificationAsync(item.request.identifier);
       }
     }
   } catch {
@@ -107,6 +144,8 @@ async function scheduleForDate(
           title: 'حان وقت الصلاة',
           body: `${item.name} • ${item.time}`,
           sound: item.name === 'الفجر' ? 'adhan_fajr.mp3' : 'adhan.mp3',
+          categoryIdentifier: ADHAN_CATEGORY_ID,
+          autoDismiss: false,
           data: { type: 'adhan', prayer: item.name },
           priority: 'high',
         },
@@ -124,19 +163,52 @@ async function scheduleForDate(
 
 export async function scheduleAdhanNotifications(): Promise<void> {
   await ensureAdhanChannel();
+  await ensureAdhanCategory();
   const toggles = await loadAdhanToggles();
   const coords = await getAdhanCoordinates();
   if (!coords) return;
 
+  // Remove old notification-based adhan alarms so only one path stays active.
   await cancelScheduledAdhanNotifications();
 
   const now = new Date();
+
+  if (Platform.OS === 'android') {
+    if (!isNativeAdhanAvailable()) return;
+    const days = Array.from({ length: SCHEDULE_DAYS }, (_, offset) => {
+      const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
+      return fetchPrayerTimes(coords.latitude, coords.longitude, date).then((times) => ({
+        date,
+        times,
+      }));
+    });
+    const results = await Promise.all(days);
+    const alarms: NativeAdhanAlarm[] = [];
+    for (const { date, times } of results) {
+      if (!times) continue;
+      for (const item of times) {
+        if (item.minutes === null) continue;
+        if (toggles[item.name] === false) continue;
+        const at = new Date(date);
+        at.setHours(Math.floor(item.minutes / 60), item.minutes % 60, 0, 0);
+        if (at.getTime() <= Date.now() + 2000) continue;
+        alarms.push({
+          at: at.getTime(),
+          prayer: item.name,
+          sound: item.name === 'الفجر' ? 'adhan_fajr' : 'adhan',
+        });
+      }
+    }
+    alarms.sort((a, b) => a.at - b.at);
+    scheduleNativeAlarms(alarms);
+    return;
+  }
+
   const todayTimes = await fetchPrayerTimes(coords.latitude, coords.longitude, now);
   if (todayTimes) {
     await scheduleForDate(now, todayTimes, toggles);
   }
 
-  // If the day's prayers are over, schedule tomorrow's.
   const last = todayTimes?.[todayTimes.length - 1];
   const nowMinutes = now.getHours() * 60 + now.getMinutes();
   const dayOver = !todayTimes || (last?.minutes != null && nowMinutes > last.minutes + GRACE_MINUTES);
@@ -149,4 +221,3 @@ export async function scheduleAdhanNotifications(): Promise<void> {
     }
   }
 }
-

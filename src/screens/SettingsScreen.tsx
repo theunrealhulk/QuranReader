@@ -15,7 +15,8 @@ import {
   isWarshReciter,
   type Reciter,
 } from '../utils/recitations';
-import { setAudioModeAsync, useAudioPlayer } from 'expo-audio';
+import { useAudioPlayer } from 'expo-audio';
+import { applyPlaybackAudioMode } from '../utils/audioMode';
 
 const ADHAN_ASSET = require('../../assets/sounds/adhan.mp3');
 const ADHAN_FAJR_ASSET = require('../../assets/sounds/adhan_fajr.mp3');
@@ -40,7 +41,7 @@ function ReciterSelect({
   const [previewPlaying, setPreviewPlaying] = useState(false);
 
   useEffect(() => {
-    setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
+    applyPlaybackAudioMode().catch(() => {});
     return () => {
       try {
         player.pause();
@@ -155,7 +156,7 @@ function AdhanTest() {
   const [playing, setPlaying] = useState<'fajr' | 'other' | null>(null);
 
   useEffect(() => {
-    setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
+    applyPlaybackAudioMode().catch(() => {});
     const sub = player.addListener('playbackStatusUpdate', (status) => {
       if (status.didJustFinish) setPlaying(null);
     });
